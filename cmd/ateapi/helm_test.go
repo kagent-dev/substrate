@@ -63,6 +63,43 @@ func TestHelmAPIServerFlags(t *testing.T) {
 	}
 }
 
+// The runtime gives the non-root API server no effective capabilities.
+func TestHelmAPIServerBinds443(t *testing.T) {
+	for _, apiVersions := range []string{"", "security.openshift.io/v1"} {
+		t.Run("api-versions="+apiVersions, func(t *testing.T) {
+			args := []string{"template", "test", "../../charts/substrate", "--show-only", "templates/ate-api-server.yaml"}
+			if apiVersions != "" {
+				args = append(args, "--api-versions", apiVersions)
+			}
+			out, err := exec.CommandContext(t.Context(), "helm", args...).CombinedOutput()
+			if err != nil {
+				t.Fatalf("render: %v\n%s", err, out)
+			}
+			var pod corev1.PodSpec
+			for _, doc := range strings.Split(string(out), "\n---\n") {
+				var deployment appsv1.Deployment
+				if err := yaml.Unmarshal([]byte(doc), &deployment); err != nil {
+					t.Fatal(err)
+				}
+				if deployment.Kind == "Deployment" {
+					pod = deployment.Spec.Template.Spec
+				}
+			}
+			i := slices.IndexFunc(pod.Containers, func(c corev1.Container) bool { return c.Name == "ate-api-server" })
+			if i < 0 {
+				t.Fatal("missing ate-api-server container")
+			}
+			if pod.SecurityContext == nil || !slices.Contains(pod.SecurityContext.Sysctls, corev1.Sysctl{Name: "net.ipv4.ip_unprivileged_port_start", Value: "0"}) {
+				t.Error("pod does not set net.ipv4.ip_unprivileged_port_start to 0")
+			}
+			sc := pod.Containers[i].SecurityContext
+			if sc == nil || sc.Capabilities == nil || !slices.Contains(sc.Capabilities.Drop, "ALL") || len(sc.Capabilities.Add) != 0 {
+				t.Errorf("ate-api-server securityContext = %v, want capabilities that drop ALL and add none", sc)
+			}
+		})
+	}
+}
+
 func TestHelmAPIServerConfigRollout(t *testing.T) {
 	render := func(t *testing.T, setting string) corev1.PodTemplateSpec {
 		t.Helper()
