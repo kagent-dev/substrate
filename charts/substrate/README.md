@@ -60,6 +60,98 @@ ate-api-server together, which the
 allow. New installs should set `atelet.enabled=false` and install the
 [substrate-atelet](../substrate-atelet/README.md) chart as a second release.
 
+## OpenShift
+
+On OpenShift, the chart that installs atelet also creates a
+SecurityContextConstraints for it and lets atelet use it. The SCC and atelet's
+DaemonSet take their name from the substrate release: `atelet` for a release
+named `substrate`, `team-atelet` for a release named `team`. Read the SCC from
+that DaemonSet's `openshift.io/required-scc` annotation, and use it as `<scc>`
+in each command below:
+
+```bash
+oc get daemonset <atelet-daemonset> -n <release-namespace> \
+  -o jsonpath='{.spec.template.metadata.annotations.openshift\.io/required-scc}'
+```
+
+Worker pods need the SCC too. Grant it to each WorkerPool's ServiceAccount: the
+one the pool names in `spec.template.serviceAccountName`, or `ateworker`, which
+ate-controller creates in the pool's namespace when the pool names none:
+
+```bash
+oc adm policy add-scc-to-user <scc> -z <serviceaccount> -n <pool-namespace>
+```
+
+Once the grant is in place, aim for a ServiceAccount with no `privileged` or
+hand-written SCC grant, so that a missing grant fails at admission. A worker
+that lacks the grant but can use `privileged` starts without the `spc_t` type.
+With the grant, admission picks this SCC over `privileged`.
+
+A pool can require an SCC by name in `spec.template.annotations`, and admission
+then admits its workers under that SCC or refuses them. Workers start only from
+WorkerPools, Deployments and ReplicaSets. List them in the pool's namespace,
+with the SCC each one requires:
+
+```bash
+oc get workerpools,deployments,replicasets -n <pool-namespace> \
+  -o custom-columns='KIND:.kind,NAME:.metadata.name,OWNER:.metadata.ownerReferences[0].name,REPLICAS:.spec.replicas,POOL-SCC:.spec.template.annotations.openshift\.io/required-scc,POD-SCC:.spec.template.metadata.annotations.openshift\.io/required-scc'
+```
+
+Remove the old SCC from each WorkerPool whose POOL-SCC shows it, and from the
+manifest you apply the pool from, so a later apply does not restore it. The
+change rolls the pool's workers:
+
+```bash
+oc patch workerpool <pool> -n <pool-namespace> --type=merge \
+  -p '{"spec":{"template":{"annotations":{"openshift.io/required-scc":null}}}}'
+```
+
+Keep each old grant while any row shows its SCC under POOL-SCC or POD-SCC,
+whatever its ServiceAccount, replicas or pause state. Keep it too while any
+other workload in the namespace that runs as this ServiceAccount requires it.
+A large pool can take hours to roll, so run the list again until no row shows
+it. A paused Deployment does not roll. Resume it, or keep the old grant:
+
+```bash
+oc rollout resume deployment/<pool> -n <pool-namespace>
+```
+
+For a Deployment that no WorkerPool owns, remove the old SCC where you define
+it, or keep the grant.
+
+After a roll, a Deployment keeps its old ReplicaSet at 0 replicas for rollback.
+Delete a ReplicaSet that shows the old SCC once it has 0 replicas and its OWNER
+no longer requires the old SCC. Delete one with no OWNER once nothing will
+scale it up again. Deleting it gives up rolling back to a revision that
+requires the old SCC:
+
+```bash
+oc delete replicaset <replicaset> -n <pool-namespace>
+```
+
+Otherwise keep the old grant. Remove each old grant whose SCC no row shows,
+skipping any that a rollback did not restore:
+
+```bash
+oc adm policy remove-scc-from-user <old-scc> -z <serviceaccount> -n <pool-namespace>
+```
+
+The grant is not part of the release. Pools in one namespace that use the same
+ServiceAccount share it, so remove it only when you retire the last of those
+pools, or when you uninstall the release:
+
+```bash
+oc adm policy remove-scc-from-user <scc> -z <serviceaccount> -n <pool-namespace>
+```
+
+Before you roll back to a chart version that does not create the SCC, first
+restore what that version relied on: an SCC that gives atelet and the workers
+the `spc_t` type, with its grants, and any node-level CRI-O setting for low
+ports that you removed.
+
+Anyone who can create pods in a pool's namespace or in the release namespace
+can run them as these ServiceAccounts, and so reach the host.
+
 ## Render manifests without applying
 
 ```bash

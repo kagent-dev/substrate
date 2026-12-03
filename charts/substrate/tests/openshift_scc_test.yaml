@@ -1,0 +1,206 @@
+# Copyright 2026 The Agent Substrate Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+suite: OpenShift SCC for atelet and the workers
+templates:
+- atelet.yaml
+release:
+  name: team
+  namespace: team-system
+tests:
+- it: gives atelet an SCC that sets the spc_t type on OpenShift
+  capabilities:
+    apiVersions:
+    - security.openshift.io/v1
+  documentSelector:
+    path: kind
+    value: SecurityContextConstraints
+  asserts:
+  - isAPIVersion:
+      of: security.openshift.io/v1
+  - equal:
+      path: metadata.name
+      value: team-atelet
+  - equal:
+      path: seLinuxContext
+      value:
+        type: MustRunAs
+        seLinuxOptions:
+          type: spc_t
+  - equal:
+      path: allowPrivilegedContainer
+      value: false
+  - equal:
+      path: allowPrivilegeEscalation
+      value: false
+  - equal:
+      path: allowHostDirVolumePlugin
+      value: true
+  - equal:
+      path: allowHostNetwork
+      value: false
+  - equal:
+      path: allowHostPID
+      value: false
+  - equal:
+      path: allowHostIPC
+      value: false
+  - equal:
+      path: allowHostPorts
+      value: false
+  - equal:
+      path: readOnlyRootFilesystem
+      value: false
+  - equal:
+      path: runAsUser
+      value:
+        type: RunAsAny
+  - equal:
+      path: fsGroup
+      value:
+        type: RunAsAny
+  - equal:
+      path: supplementalGroups
+      value:
+        type: RunAsAny
+  - equal:
+      path: defaultAddCapabilities
+      value: null
+  - equal:
+      path: requiredDropCapabilities
+      value: null
+  - equal:
+      path: priority
+      value: null
+  - notExists:
+      path: users
+  - notExists:
+      path: groups
+
+- it: allows exactly the capabilities atelet and both worker runtimes add
+  capabilities:
+    apiVersions:
+    - security.openshift.io/v1
+  documentSelector:
+    path: kind
+    value: SecurityContextConstraints
+  asserts:
+  # atelet adds CHOWN, DAC_OVERRIDE, FOWNER and FSETID. The gVisor and microVM
+  # worker pods add the rest.
+  - equal:
+      path: allowedCapabilities
+      value:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - FSETID
+      - MKNOD
+      - NET_ADMIN
+      - NET_RAW
+      - SETFCAP
+      - SETGID
+      - SETPCAP
+      - SETUID
+      - SYS_ADMIN
+
+- it: allows only the volume types and seccomp profile atelet and the workers use
+  capabilities:
+    apiVersions:
+    - security.openshift.io/v1
+  documentSelector:
+    path: kind
+    value: SecurityContextConstraints
+  asserts:
+  - equal:
+      path: volumes
+      value: [configMap, downwardAPI, emptyDir, hostPath, projected]
+  - equal:
+      path: seccompProfiles
+      value: [unconfined]
+
+- it: lets the atelet ServiceAccount use the SCC
+  capabilities:
+    apiVersions:
+    - security.openshift.io/v1
+  asserts:
+  - equal:
+      path: rules
+      value:
+      - apiGroups: [security.openshift.io]
+        resources: [securitycontextconstraints]
+        resourceNames: [team-atelet]
+        verbs: [use]
+    documentSelector:
+      path: "$[?(@.kind == 'ClusterRole')].metadata.name"
+      value: team-atelet-scc
+  - equal:
+      path: metadata.namespace
+      value: team-system
+    documentSelector:
+      path: "$[?(@.kind == 'RoleBinding')].metadata.name"
+      value: team-atelet-scc
+  - equal:
+      path: subjects
+      value:
+      - kind: ServiceAccount
+        name: team-atelet
+        namespace: team-system
+    documentSelector:
+      path: "$[?(@.kind == 'RoleBinding')].metadata.name"
+      value: team-atelet-scc
+  - equal:
+      path: roleRef
+      value:
+        kind: ClusterRole
+        name: team-atelet-scc
+        apiGroup: rbac.authorization.k8s.io
+    documentSelector:
+      path: "$[?(@.kind == 'RoleBinding')].metadata.name"
+      value: team-atelet-scc
+
+- it: requires the SCC on the atelet pod
+  capabilities:
+    apiVersions:
+    - security.openshift.io/v1
+  documentSelector:
+    path: kind
+    value: DaemonSet
+  asserts:
+  - equal:
+      path: spec.template.metadata.annotations["openshift.io/required-scc"]
+      value: team-atelet
+
+- it: renders no SCC, grant or required-scc annotation off OpenShift
+  asserts:
+  - isKind:
+      of: SecurityContextConstraints
+    not: true
+  - notEqual:
+      path: metadata.name
+      value: team-atelet-scc
+  - notExists:
+      path: spec.template.metadata.annotations["openshift.io/required-scc"]
+    documentSelector:
+      path: kind
+      value: DaemonSet
+
+- it: renders nothing on OpenShift when atelet is disabled
+  set:
+    atelet.enabled: false
+  capabilities:
+    apiVersions:
+    - security.openshift.io/v1
+  asserts:
+  - hasDocuments:
+      count: 0

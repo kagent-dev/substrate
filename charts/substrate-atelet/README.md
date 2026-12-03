@@ -37,6 +37,11 @@ helm upgrade --install substrate ./charts/substrate \
 Use the credentials from the substrate release's `rustfs.accessKey` and
 `rustfs.secretKey`.
 
+On OpenShift, this chart also creates atelet's SecurityContextConstraints.
+Grant it to each WorkerPool's ServiceAccount, and remove the grants it
+replaces, as the substrate chart's [OpenShift](../substrate/README.md#openshift)
+section describes.
+
 ## Values
 
 This chart reads the same value paths as the substrate chart for `atelet`,
