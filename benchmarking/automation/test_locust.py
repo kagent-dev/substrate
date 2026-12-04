@@ -16,7 +16,10 @@
 python3 benchmarking/automation/test_locust.py"""
 
 import os
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import yaml
@@ -24,6 +27,8 @@ import yaml
 import controlplane
 import orchestrator
 from testtypes import locust
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def entry(**fields):
@@ -60,6 +65,13 @@ class ValidateTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             locust.validate(test)
 
+    # Shape only: the runner validates the rest (benchmarking/evaluate).
+    def test_evaluations_shape(self):
+        locust.validate(entry(evaluations=[{"name": "e", "anything": "else"}]))
+        for bad in ({"evaluations": {"name": "e"}}, {"evaluations": [{"name": ""}]}, {"evaluations": ["e"]}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "locust test 't': evaluations must"):
+                locust.validate(entry(**bad))
+
 
 class PreTestTest(unittest.TestCase):
     def shaped(self, test):
@@ -80,7 +92,7 @@ class PreTestTest(unittest.TestCase):
 class JobTest(unittest.TestCase):
     def render(self, test):
         subs = {
-            "JOB_NAME": "j", "NAME": "t", "TAG": "c", "IMAGE": "i", "DEST": "d",
+            "JOB_NAME": "j", "NAME": "t", "TAG": "c", "IMAGE": "i", "DEST": "d", "RUN_TS": 1,
             **locust.job_subs(test),
         }
         tmpl = locust.job_tmpl(os.path.join(os.path.dirname(__file__), "manifests"))
@@ -121,6 +133,68 @@ class TestsYamlTest(unittest.TestCase):
         with open(path) as f:
             tests = yaml.safe_load(f)["tests"]
         orchestrator.validate_and_normalize_tests(tests)
+
+
+class StubPathTest(unittest.TestCase):
+    def test_picks_the_tests_entry(self):
+        self.assertEqual(locust.stub_path(entry()), "benchmarking/locust/tests/resumepaused.py")
+
+    def test_needs_one_tests_entry(self):
+        for file in ("/app/shapes/ladder_shape.py", "/app/tests/a.py,/app/tests/b.py"):
+            with self.subTest(file=file), self.assertRaises(ValueError):
+                locust.validate(entry(file=file))
+
+
+class WorkloadsTest(unittest.TestCase):
+    def setUp(self):
+        # Stub paths are relative to the repo root, where the orchestrator runs.
+        cwd = os.getcwd()
+        os.chdir(REPO_ROOT)
+        self.addCleanup(os.chdir, cwd)
+        # The orchestrator image has no locust; make importing it fail here too.
+        patcher = mock.patch.dict(sys.modules, {"locust": None})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def installed(self, test):
+        with mock.patch("testtypes.locust.install_all") as install_all:
+            locust.workloads(test)
+        install_all.assert_called_once()
+        return install_all.call_args.args[0]
+
+    def test_every_tests_yaml_stub_loads_without_locust(self):
+        with open(REPO_ROOT / "benchmarking/automation/tests.yaml") as f:
+            tests = yaml.safe_load(f)["tests"]
+        for test in tests:
+            if test["type"] != "locust":
+                continue
+            with self.subTest(test=test["name"]):
+                self.assertEqual(self.installed(test), [("deploy_sh", test)])
+        self.assertNotIn(locust.NO_USERS_ENV, os.environ)
+
+    def test_check_workloads(self):
+        with open(REPO_ROOT / "benchmarking/automation/tests.yaml") as f:
+            tests = yaml.safe_load(f)["tests"]
+        for test in tests:
+            if test["type"] == "locust":
+                with self.subTest(test=test["name"]):
+                    locust.check_workloads(test)
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "typo.py").write_text('def workloads(test):\n    return [("deploy-sh", test)]\n')
+            with mock.patch.object(locust, "REPO_STUB_DIR", d):
+                with self.assertRaisesRegex(ValueError, "locust test 't': unknown workload 'deploy-sh'"):
+                    locust.check_workloads(entry(file="/app/tests/typo.py"))
+
+    def test_stub_that_needs_locust_fails(self):
+        with self.assertRaisesRegex(ValueError, "must load without locust"):
+            self.installed(entry(file="/app/tests/sleep.py"))
+
+    def test_stub_without_workloads_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "bare.py").write_text("")
+            with mock.patch.object(locust, "REPO_STUB_DIR", d):
+                with self.assertRaisesRegex(ValueError, "does not define workloads"):
+                    self.installed(entry(file="/app/tests/bare.py"))
 
 
 if __name__ == "__main__":

@@ -15,10 +15,12 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -558,5 +560,116 @@ func TestStatReportsOwnerAndMode(t *testing.T) {
 
 	if got := doStat(t, filepath.Join(dir, "missing")); got.Error == "" {
 		t.Errorf("/stat of a missing path reported no error: %+v", got)
+	}
+}
+
+// The security e2e suite gives each actor content of its own through
+// /writefile's content parameter, and other suites rely on the fixed default.
+func TestWritefileContent(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name  string
+		query url.Values
+		want  string
+	}{
+		{name: "default", query: url.Values{}, want: "written by probe"},
+		{name: "given", query: url.Values{"content": {"written by ns/actor-a"}}, want: "written by ns/actor-a"},
+		{name: "empty", query: url.Values{"content": {""}}, want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, tc.name)
+			tc.query.Set("path", path)
+			rec := httptest.NewRecorder()
+			writefile(rec, httptest.NewRequest(http.MethodGet, "/writefile?"+tc.query.Encode(), nil))
+			var resp map[string]string
+			if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+				t.Fatalf("decoding /writefile response: %v", err)
+			}
+			if resp["ok"] != "true" || resp["error"] != "" {
+				t.Fatalf("/writefile = %v, want ok", resp)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Errorf("/writefile wrote %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// The imagefs e2e suite asserts on /stdin, so these cases pin what readStdin
+// reports for each kind of stdin.
+func TestReadStdin(t *testing.T) {
+	devNull, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { devNull.Close() })
+	closedPipe, closedWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedWriter.Close()
+	t.Cleanup(func() { closedPipe.Close() })
+	openPipe, openWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Closing the pipe at the end unblocks the read that readStdin leaves behind.
+	t.Cleanup(func() {
+		openPipe.Close()
+		openWriter.Close()
+	})
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	tests := []struct {
+		name  string
+		ctx   context.Context
+		stdin io.Reader
+		want  stdinResponse
+	}{{
+		name:  "dev null",
+		ctx:   context.Background(),
+		stdin: devNull,
+		want:  stdinResponse{EOF: true},
+	}, {
+		name:  "pipe with its write end closed",
+		ctx:   context.Background(),
+		stdin: closedPipe,
+		want:  stdinResponse{EOF: true},
+	}, {
+		name:  "pipe with its write end open",
+		ctx:   canceled,
+		stdin: openPipe,
+		want:  stdinResponse{Error: "reading stdin: context canceled"},
+	}}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := readStdin(tt.ctx, tt.stdin); got != tt.want {
+				t.Errorf("readStdin() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNetInfo(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/netinfo", nil)
+	rec := httptest.NewRecorder()
+	netinfo(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var resp netInfoResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decoding netinfo response: %v", err)
+	}
+	if resp.Error != "" {
+		t.Fatalf("netinfo error: %s", resp.Error)
+	}
+	if len(resp.Interfaces) == 0 {
+		t.Fatal("netinfo returned 0 interfaces")
 	}
 }

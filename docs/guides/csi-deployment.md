@@ -45,7 +45,13 @@ Standard CSI controller deployments can be made network-accessible and secured i
 
 ### Exposing via a Kubernetes `Service`
 
-Create a Kubernetes `Service` targeting the CSI Controller pods. This provides a stable DNS name and load balancing across controller replicas.
+Create a Kubernetes `Service` targeting the CSI Controller pods. This provides a stable DNS name for the controller.
+
+`ateapi` spreads controller RPCs across replicas only when the `Service` is headless (`clusterIP: None`), so its DNS name returns each pod's address. With a regular `Service`, every RPC from one `ateapi` replica goes to the same controller pod. Even with a headless `Service`, `ateapi` spreads RPCs only over the pods it resolved when it connected. A controller pod added later gets no RPCs until a connection to the controller fails or drops.
+
+Every `ate-api-server` replica (2 by default) calls the controller directly, with no leader election in front of it. So a driver whose controller can't serve calls on several replicas at the same time must run one controller replica (`replicas: 1`), with either kind of `Service`. A regular `Service` keeps each `ateapi` replica on one controller pod, but two `ateapi` replicas can still reach two different pods. Only run more controller replicas if any of them can serve any call at any time.
+
+A headless `Service` skips kube-proxy, so `ateapi` dials `<pod IP>:<port in controllerEndpoint>`, and the `Service`'s `targetPort` mapping does not apply. Set the `Service` `port` and the port in `controllerEndpoint` to the port the controller pod listens on. In the [`csi-nfs` example](#example-csi-nfs-controller-deployment-with-envoy-tls-proxy) below, that is Envoy's port `10000`, not `50052`.
 
 Create the `Service` before the controller pods when the proxy's serving certificate comes from Substrate's `servicedns.podcert.ate.dev/identity` signer: it issues the certificate for the `<service>.<namespace>.svc` names of the `Service`s selecting the pod, and refuses to issue one for a pod no `Service` selects yet. The `Service` name is also what `spec.tls.serverName` in the `CSIDriverConfig` must be.
 
@@ -192,6 +198,15 @@ data:
 
 #### 2. Envoy Sidecar in `csi-nfs-controller` Deployment
 
+The `envoy-proxy` sidecar shares `socket-dir` (`/csi`) with the CSI driver
+container and mounts the Envoy configuration (`envoy-config`), the Service DNS
+serving certificate (`servicedns-certs`), and the Pod Identity trust bundle
+(`podidentity-ca`). Even when the CSI driver container itself requires elevated
+privileges (such as [the upstream `csi-nfs-controller` manifest](../../hack/third_party/csi-driver-nfs/deploy/csi-nfs-controller.yaml)),
+the Envoy sidecar runs with a restricted `securityContext`
+(`allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, and all
+capabilities dropped).
+
 ```yaml
 apiVersion: apps/v1
 kind: Deployment
@@ -212,15 +227,22 @@ spec:
       # Upstream CSI NFS driver container listening on local Unix socket
       - name: nfs
         image: registry.k8s.io/sig-storage/nfsplugin:v4.13.4
+        securityContext:
+          privileged: true
         args:
         - "--nodeid=$(NODE_ID)"
         - "--endpoint=unix:///csi/csi.sock"
+        env:
+        - name: NODE_ID
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
         volumeMounts:
         - name: socket-dir
           mountPath: /csi
       # Envoy proxy sidecar terminating mTLS and forwarding to /csi/csi.sock
       - name: envoy-proxy
-        image: envoyproxy/envoy:v1.39.5@sha256:8fc594a5d85eb76dca24155cfb9208882406873932b20cf33649a0a611194c43
+        image: envoyproxy/envoy:v1.40.0@sha256:459f2a6404c340fe6afccd69d85527012d47f3c036765493e6f8f3113fa384de
         command:
         - "/usr/local/bin/envoy"
         args:

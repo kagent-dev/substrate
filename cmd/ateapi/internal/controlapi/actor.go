@@ -48,7 +48,7 @@ func (s *RPCService) CreateActor(ctx context.Context, req *ateapi.CreateActorReq
 	}
 
 	// Validate the request, including the object within it.
-	if errs := apivalidation.ValidateCreateActorRequest(ctx, req); len(errs) > 0 {
+	if errs := apivalidation.ValidateCreateActorRequest(ctx, s.gates, req); len(errs) > 0 {
 		return nil, resources.ToAPIError(errs)
 	}
 
@@ -108,10 +108,10 @@ func (s *ServiceImpl) CreateActor(ctx context.Context, inActor *ateapi.Actor) (*
 	name := inActor.GetMetadata().GetName()
 
 	// Volume creation is completed asynchronously after the actor is recorded.
-	var initVols []*ateapi.ExternalVolumeStatus
+	var initVols []*ateapi.ActorExternalVolumeStatus
 	if iv, err := initialExternalVolumes(ctx, s.storageClassLister, template); err != nil {
 		return nil, err
-	} else if preview.IsEnabledFor(ctx, preview.GateExternalVolumes) {
+	} else if s.gates.IsEnabledFor(ctx, preview.GateExternalVolumes) {
 		initVols = iv
 	} else if len(iv) > 0 {
 		errs := field.ErrorList{
@@ -142,7 +142,7 @@ func (s *ServiceImpl) CreateActor(ctx context.Context, inActor *ateapi.Actor) (*
 		outActor.Status.Snapshots = []*ateapi.Snapshot{snap}
 		outActor.Status.LastAssignedGeneration = 1
 	}
-	if errs := apivalidation.ValidateActorUpdate(ctx, field.NewPath("actor"), outActor, inActor, true); len(errs) > 0 {
+	if errs := apivalidation.ValidateActorUpdate(ctx, s.gates, field.NewPath("actor"), outActor, inActor, true); len(errs) > 0 {
 		return nil, resources.ToInternalError(errs)
 	}
 
@@ -150,10 +150,10 @@ func (s *ServiceImpl) CreateActor(ctx context.Context, inActor *ateapi.Actor) (*
 	stored, err := s.store.CreateActor(ctx, outActor)
 	if err != nil {
 		if errors.Is(err, store.ErrAlreadyExists) {
-			return nil, apierror.AlreadyExists("Actor %s already exists", name)
+			return nil, apierror.AlreadyExists("Actor %s already exists", name).WithCause(err)
 		}
 		if errors.Is(err, store.ErrFailedPrecondition) {
-			return nil, apierror.FailedPrecondition("Atespace %s not found", atespace)
+			return nil, apierror.FailedPrecondition("Atespace %s not found", atespace).WithCause(err)
 		}
 		return nil, fmt.Errorf("while recording actor: %w", err)
 	}
@@ -171,7 +171,7 @@ func (s *ServiceImpl) CreateActor(ctx context.Context, inActor *ateapi.Actor) (*
 func (s *ServiceImpl) resolveTagSource(ctx context.Context, actorAtespace string, tagRef *ateapi.ObjectRef, template *ateapi.ActorTemplate) (*ateapi.Tag, error) {
 	tag, err := s.store.GetTag(ctx, resources.TagRefFromObjectRef(tagRef))
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, apierror.FailedPrecondition("Tag not found")
+		return nil, apierror.FailedPrecondition("Tag not found").WithCause(err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("while getting tag: %w", err)
@@ -202,13 +202,13 @@ func (s *ServiceImpl) resolveTagSource(ctx context.Context, actorAtespace string
 }
 
 func (s *RPCService) GetActor(ctx context.Context, req *ateapi.GetActorRequest) (*ateapi.Actor, error) {
-	if errs := apivalidation.ValidateGetActorRequest(ctx, req); len(errs) > 0 {
+	if errs := apivalidation.ValidateGetActorRequest(ctx, s.gates, req); len(errs) > 0 {
 		return nil, resources.ToAPIError(errs)
 	}
 	actorRef := resources.ActorRefFromObjectRef(req.GetActor())
 	actor, err := s.impl.GetActor(ctx, actorRef)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, apierror.NotFound("Actor %s not found", actorRef)
+		return nil, apierror.NotFound("Actor %s not found", actorRef).WithCause(err)
 	} else if err != nil {
 		return nil, fmt.Errorf("while getting actor from DB: %w", err)
 	}
@@ -220,7 +220,7 @@ func (s *ServiceImpl) GetActor(ctx context.Context, actorRef resources.ActorRef)
 }
 
 func (s *RPCService) ListActors(ctx context.Context, req *ateapi.ListActorsRequest) (*ateapi.ListActorsResponse, error) {
-	if errs := apivalidation.ValidateListActorsRequest(ctx, req); len(errs) > 0 {
+	if errs := apivalidation.ValidateListActorsRequest(ctx, s.gates, req); len(errs) > 0 {
 		return nil, resources.ToAPIError(errs)
 	}
 
@@ -247,7 +247,7 @@ func (s *RPCService) UpdateActor(ctx context.Context, req *ateapi.UpdateActorReq
 	}
 
 	// Validate the request.
-	if errs := apivalidation.ValidateUpdateActorRequest(ctx, req); len(errs) > 0 {
+	if errs := apivalidation.ValidateUpdateActorRequest(ctx, s.gates, req); len(errs) > 0 {
 		return nil, resources.ToAPIError(errs)
 	}
 
@@ -289,7 +289,7 @@ func (s *RPCService) UpdateActor(ctx context.Context, req *ateapi.UpdateActorReq
 func (s *ServiceImpl) UpdateActor(ctx context.Context, actorRef resources.ActorRef, precondition store.Precondition, mutate func(*ateapi.Actor) error) (*ateapi.Actor, error) {
 	storedActor, err := s.store.UpdateActor(ctx, actorRef, precondition, s.validatedActorMutation(ctx, mutate))
 	if err != nil {
-		if mapped := actorWriteError(actorRef, err); mapped != err {
+		if mapped := actorWriteError(actorRef, precondition.UID, err); mapped != err {
 			return nil, mapped
 		}
 		return nil, fmt.Errorf("while updating actor: %w", err)
@@ -298,15 +298,18 @@ func (s *ServiceImpl) UpdateActor(ctx context.Context, actorRef resources.ActorR
 }
 
 // actorWriteError maps the store's errors for a write to the Actor actorRef to
-// API errors, and returns any other error unchanged.
-func actorWriteError(actorRef resources.ActorRef, err error) error {
+// API errors, and returns any other error unchanged. expectedUID is the UID
+// guard on the write.
+func actorWriteError(actorRef resources.ActorRef, expectedUID string, err error) error {
 	switch {
-	case errors.Is(err, store.ErrVersionConflict), errors.Is(err, store.ErrUIDConflict):
-		return apierror.Aborted("concurrent update conflict, please retry")
+	case errors.Is(err, store.ErrUIDConflict):
+		return actorUIDConflictError(actorRef, expectedUID, err)
+	case errors.Is(err, store.ErrVersionConflict):
+		return apierror.Aborted("concurrent update conflict, please retry").WithCause(err)
 	case errors.Is(err, store.ErrNotFound):
-		return apierror.NotFound("actor %s not found", actorRef)
+		return apierror.NotFound("actor %s not found", actorRef).WithCause(err)
 	case errors.Is(err, store.ErrPreconditionRequired):
-		return apierror.InvalidArgument("while updating actor %s: %v", actorRef, err)
+		return apierror.InvalidArgument("while updating actor %s: %w", actorRef, err)
 	}
 	return err
 }
@@ -317,13 +320,15 @@ func (s *ServiceImpl) validatedActorMutation(ctx context.Context, mutate func(*a
 	return func(toUpdate *ateapi.Actor) error {
 		// Apply the mutation function to the stored value.
 		oldVal := proto.CloneOf(toUpdate)
-		if err := mutate(toUpdate); err != nil {
-			return err
+		if mutate != nil {
+			if err := mutate(toUpdate); err != nil {
+				return err
+			}
 		}
 		newVal := toUpdate
 
 		// Validate the user's input before doing any further work.
-		if errs := apivalidation.ValidateActorUpdate(ctx, field.NewPath("actor"), newVal, oldVal, false); len(errs) > 0 {
+		if errs := apivalidation.ValidateActorUpdate(ctx, s.gates, field.NewPath("actor"), newVal, oldVal, false); len(errs) > 0 {
 			return resources.ToAPIError(errs)
 		}
 
@@ -362,7 +367,7 @@ func (s *ServiceImpl) validatedActorMutation(ctx context.Context, mutate func(*a
 		}
 
 		// Validate the final value before storing it.
-		if errs := apivalidation.ValidateActorUpdate(ctx, field.NewPath("actor"), newVal, oldVal, true); len(errs) > 0 {
+		if errs := apivalidation.ValidateActorUpdate(ctx, s.gates, field.NewPath("actor"), newVal, oldVal, true); len(errs) > 0 {
 			return resources.ToInternalError(errs)
 		}
 
@@ -427,7 +432,7 @@ func (s *ServiceImpl) validateSnapshotLocationUnchanged(actor *ateapi.Actor, new
 	}
 	// Compared as prefixes, so a newLocation spelled with and without a
 	// trailing slash counts as the same.
-	newLocation, err := resolveSnapshotLocation(s.clusterSnapshotLocation, newTemplate)
+	newLocation, err := resolveSnapshotLocation(s.gates, s.clusterSnapshotLocation, newTemplate)
 	if err != nil {
 		return err
 	}
@@ -445,7 +450,7 @@ func (s *ServiceImpl) validateSnapshotLocationUnchanged(actor *ateapi.Actor, new
 }
 
 func (s *RPCService) DeleteActor(ctx context.Context, req *ateapi.DeleteActorRequest) (deleted *ateapi.Actor, err error) {
-	if errs := apivalidation.ValidateDeleteActorRequest(ctx, req); len(errs) > 0 {
+	if errs := apivalidation.ValidateDeleteActorRequest(ctx, s.gates, req); len(errs) > 0 {
 		return nil, resources.ToAPIError(errs)
 	}
 	start := time.Now()
@@ -465,7 +470,7 @@ func (s *RPCService) DeleteActor(ctx context.Context, req *ateapi.DeleteActorReq
 	actorRef := resources.ActorRefFromObjectRef(req.GetActor())
 	setSpanActorRefAttributes(ctx, actorRef)
 
-	deleted, err = s.actorWorkflow.DeleteActor(ctx, actorRef, toDeletePreconditions(req.GetOptions()))
+	deleted, err = s.actorWorkflow.DeleteActor(ctx, actorRef, toPreconditions(req.GetOptions()))
 	if err != nil {
 		return nil, err
 	}
@@ -473,30 +478,25 @@ func (s *RPCService) DeleteActor(ctx context.Context, req *ateapi.DeleteActorReq
 	return deleted, nil
 }
 
-func (s *ServiceImpl) MarkActorForDeletion(ctx context.Context, actorRef resources.ActorRef, precondition store.DeletePreconditions, mutate func(*ateapi.Actor) error) (*ateapi.Actor, error) {
-	return s.store.MarkActorForDeletion(ctx, actorRef, precondition, mutate)
+func (s *ServiceImpl) MarkActorForDeletion(ctx context.Context, actorRef resources.ActorRef, precondition store.Precondition, mutate func(*ateapi.Actor) error) (*ateapi.Actor, error) {
+	return s.store.MarkActorForDeletion(ctx, actorRef, precondition, s.validatedActorMutation(ctx, mutate))
 }
 
-func (s *ServiceImpl) DeleteActor(ctx context.Context, actorRef resources.ActorRef, precondition store.DeletePreconditions) (*ateapi.Actor, error) {
+func (s *ServiceImpl) DeleteActor(ctx context.Context, actorRef resources.ActorRef, precondition store.Precondition) (*ateapi.Actor, error) {
 	return s.store.DeleteActor(ctx, actorRef, precondition)
 }
 
 func (s *RPCService) ResumeActor(ctx context.Context, req *ateapi.ResumeActorRequest) (*ateapi.ResumeActorResponse, error) {
-	if errs := apivalidation.ValidateResumeActorRequest(ctx, req); len(errs) > 0 {
+	if errs := apivalidation.ValidateResumeActorRequest(ctx, s.gates, req); len(errs) > 0 {
 		return nil, resources.ToAPIError(errs)
 	}
 	actorRef := resources.ActorRefFromObjectRef(req.GetActor())
 	setSpanActorRefAttributes(ctx, actorRef)
 
-	actor, resumed, err := s.actorWorkflow.ResumeActor(ctx, actorRef)
+	precondition := toPreconditions(req.GetOptions())
+	actor, resumed, err := s.actorWorkflow.ResumeActor(ctx, actorRef, precondition)
 	if err != nil {
-		if errors.Is(err, store.ErrVersionConflict) {
-			return nil, apierror.Aborted("concurrent update conflict, please retry")
-		}
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, apierror.NotFound("Actor %s not found", actorRef)
-		}
-		return nil, err
+		return nil, actorWriteError(actorRef, precondition.UID, err)
 	}
 
 	setSpanActorAttributes(ctx, actor)
@@ -504,21 +504,16 @@ func (s *RPCService) ResumeActor(ctx context.Context, req *ateapi.ResumeActorReq
 }
 
 func (s *RPCService) SuspendActor(ctx context.Context, req *ateapi.SuspendActorRequest) (*ateapi.SuspendActorResponse, error) {
-	if errs := apivalidation.ValidateSuspendActorRequest(ctx, req); len(errs) > 0 {
+	if errs := apivalidation.ValidateSuspendActorRequest(ctx, s.gates, req); len(errs) > 0 {
 		return nil, resources.ToAPIError(errs)
 	}
 	actorRef := resources.ActorRefFromObjectRef(req.GetActor())
 	setSpanActorRefAttributes(ctx, actorRef)
 
-	actor, err := s.actorWorkflow.SuspendActor(ctx, actorRef, suspendModeFromOptions(req.GetOptions()))
+	precondition := toPreconditions(req.GetOptions())
+	actor, err := s.actorWorkflow.SuspendActor(ctx, actorRef, precondition, suspendModeFromOptions(req.GetOptions()))
 	if err != nil {
-		if errors.Is(err, store.ErrVersionConflict) {
-			return nil, apierror.Aborted("concurrent update conflict, please retry")
-		}
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, apierror.NotFound("Actor %s not found", actorRef)
-		}
-		return nil, err
+		return nil, actorWriteError(actorRef, precondition.UID, err)
 	}
 	setSpanActorAttributes(ctx, actor)
 	return &ateapi.SuspendActorResponse{Actor: actor}, nil
@@ -531,7 +526,7 @@ func (s *RPCService) CrashActorReportedByWorker(ctx context.Context, actorRef re
 	actor, err := s.actorWorkflow.CrashActorReportedByWorker(ctx, actorRef, actorUID, workerName, message)
 	if err != nil {
 		if errors.Is(err, store.ErrVersionConflict) {
-			return nil, apierror.Aborted("concurrent update conflict, please retry")
+			return nil, apierror.Aborted("concurrent update conflict, please retry").WithCause(err)
 		}
 		return nil, err
 	}
@@ -540,28 +535,23 @@ func (s *RPCService) CrashActorReportedByWorker(ctx context.Context, actorRef re
 }
 
 func (s *RPCService) RevertActor(ctx context.Context, req *ateapi.RevertActorRequest) (*ateapi.RevertActorResponse, error) {
-	if errs := apivalidation.ValidateRevertActorRequest(ctx, req); len(errs) > 0 {
+	if errs := apivalidation.ValidateRevertActorRequest(ctx, s.gates, req); len(errs) > 0 {
 		return nil, resources.ToAPIError(errs)
 	}
 	actorRef := resources.ActorRefFromObjectRef(req.GetActor())
 	setSpanActorRefAttributes(ctx, actorRef)
 
-	actor, err := s.actorWorkflow.RevertActor(ctx, actorRef)
+	precondition := toPreconditions(req.GetOptions())
+	actor, err := s.actorWorkflow.RevertActor(ctx, actorRef, precondition)
 	if err != nil {
-		if errors.Is(err, store.ErrVersionConflict) {
-			return nil, apierror.Aborted("concurrent update conflict, please retry")
-		}
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, apierror.NotFound("Actor %s not found", actorRef)
-		}
-		return nil, err
+		return nil, actorWriteError(actorRef, precondition.UID, err)
 	}
 	setSpanActorAttributes(ctx, actor)
 	return &ateapi.RevertActorResponse{Actor: actor}, nil
 }
 
 func (s *RPCService) MintActorJwt(ctx context.Context, req *ateapi.MintActorJwtRequest) (*ateapi.MintActorJwtResponse, error) {
-	if errs := apivalidation.ValidateMintActorJWTRequest(ctx, req); len(errs) > 0 {
+	if errs := apivalidation.ValidateMintActorJWTRequest(ctx, s.gates, req); len(errs) > 0 {
 		return nil, resources.ToAPIError(errs)
 	}
 
@@ -572,7 +562,7 @@ func (s *RPCService) MintActorJwt(ctx context.Context, req *ateapi.MintActorJwtR
 	// running, since we may need to issue JWTs during actor boot / resume.
 	dbActor, err := s.impl.GetActor(ctx, resources.ActorRefFromObjectRef(req.GetActor()))
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, apierror.NotFound("actor not found")
+		return nil, apierror.NotFound("actor not found").WithCause(err)
 	} else if err != nil {
 		return nil, fmt.Errorf("while retrieving actor: %w", err)
 	}

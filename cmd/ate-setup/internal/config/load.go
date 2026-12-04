@@ -23,11 +23,14 @@ import (
 
 	"github.com/spf13/pflag"
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	"go.ate.dev/substrate/cmd/ate-setup/internal/images"
 	"go.ate.dev/substrate/internal/actoridjwt"
 	"go.ate.dev/substrate/internal/installdefaults"
 	"go.ate.dev/substrate/internal/preview"
+	"go.ate.dev/substrate/internal/resources"
 )
 
 // ConfigPathEnv names the configuration document when --config is not given.
@@ -76,7 +79,16 @@ func LoadFlags(fs *pflag.FlagSet, o LoadOptions) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	return buildConfig(root, env, res)
+	cfg, err := buildConfig(root, env, res)
+	if err != nil {
+		return nil, err
+	}
+	if file != nil {
+		cfg.HasInstallRecord = file.hasMetadata
+		cfg.FailedInstallRecord = file.failedInstall
+		cfg.RecordedSubstrateVersion = file.SubstrateVersion
+	}
+	return cfg, nil
 }
 
 // configPathFrom picks the configuration document, flag over environment.
@@ -225,6 +237,7 @@ func buildConfig(root string, env map[string]string, r *Resolved) (*Config, erro
 
 		APIAuthzBootstrapOwners:     bootstrapOwners,
 		EgressGatewayExtraSPIFFEIDs: splitList(r.String("ateapi.authz.egressGatewayExtraSPIFFEIDs")),
+		DefaultEgressGatewayAddress: r.String("ateapi.defaultEgressGatewayAddress"),
 
 		BucketName:         r.String("storage.bucketName"),
 		SnapshotLocation:   r.String("storage.snapshotLocation"),
@@ -239,6 +252,8 @@ func buildConfig(root string, env map[string]string, r *Resolved) (*Config, erro
 			Tag:  r.String("images.tag"),
 		},
 		Router:               r.String("atenet.dataplane"),
+		NoAtenetRouter:       r.Bool("atenet.router.skip"),
+		NoAtenetEgress:       r.Bool("atenet.egress.skip"),
 		PostgresSchema:       r.String("ateapi.postgres.schema"),
 		PostgresPoolMaxConns: r.String("ateapi.postgres.poolMaxConns"),
 		PostgresServerCAFile: r.String("ateapi.postgres.serverCAFile"),
@@ -270,8 +285,10 @@ func buildConfig(root string, env map[string]string, r *Resolved) (*Config, erro
 		CordonSystemInfraComponents:    r.Bool("cordonSystemInfraComponents"),
 		FakeDataPlane:                  r.Bool("fakeDataPlane.enabled"),
 		E2ETuning:                      r.Bool("e2e.tuning"),
+		Pprof:                          r.String("pprof"),
 		IngressAllowedSPIFFEIDs:        splitList(r.String("ingressAllowedSPIFFEIDs")),
 		AdditionalEgressExtprocService: r.String("atenet.egress.additionalExtprocService"),
+		EgressUpstreamCABundle:         parseEgressUpstreamCABundle(r.String("atenet.egress.upstreamCABundleConfigMap")),
 		CredentialProviderJSON:         r.String("atenet.egress.credentialProvider"),
 		AnthropicAPIKey:                r.String("demo.anthropicAPIKey"),
 		OtlpEndpoint:                   r.String("otlpEndpoint"),
@@ -393,6 +410,12 @@ func validateResolved(cfg *Config, r *Resolved) error {
 	default:
 		return &InvalidError{Value: dataplane, Want: RouterEnvoy + " or " + RouterAgentgateway}
 	}
+	for _, key := range []string{"atenet.router.skip", "atenet.egress.skip"} {
+		if r.Bool(key) {
+			skip, _ := r.Value(key)
+			return &InvalidError{Value: skip, Want: "false, because ate-setup cannot skip a gateway yet"}
+		}
+	}
 
 	if ipType, _ := r.Value("ateapi.postgres.cloudsql.ipType"); ipType.Raw != "" {
 		switch ipType.Raw {
@@ -405,6 +428,10 @@ func validateResolved(cfg *Config, r *Resolved) error {
 
 	if size, _ := r.Value("clusterSize"); cfg.ClusterSize != ClusterSizeSize0 && cfg.ClusterSize != ClusterSizeSize10 {
 		return &InvalidError{Value: size, Want: ClusterSizeSize0 + " or " + ClusterSizeSize10}
+	}
+
+	if pprofVal, _ := r.Value("pprof"); cfg.Pprof != PprofOff && cfg.Pprof != PprofOn && cfg.Pprof != PprofContention {
+		return &InvalidError{Value: pprofVal, Want: PprofOff + ", " + PprofOn + " or " + PprofContention}
 	}
 
 	// The router and ate-api-server reject a malformed ID at startup; catch it
@@ -420,6 +447,11 @@ func validateResolved(cfg *Config, r *Resolved) error {
 			ids, _ := r.Value("ateapi.authz.egressGatewayExtraSPIFFEIDs")
 			return &InvalidError{Value: ids, Want: fmt.Sprintf("a comma-separated list of SPIFFE IDs (%q: %v)", id, err)}
 		}
+	}
+	// ate-api-server applies the same rule at startup.
+	if errs := resources.ValidateHostPort(field.NewPath("ateapi.defaultEgressGatewayAddress"), cfg.DefaultEgressGatewayAddress); len(errs) > 0 {
+		address, _ := r.Value("ateapi.defaultEgressGatewayAddress")
+		return fmt.Errorf("%w (from %s)", errs.ToAggregate(), address.From.Describe(address.Setting))
 	}
 
 	switch cfg.APILogLevel {
@@ -447,6 +479,20 @@ func validateResolved(cfg *Config, r *Resolved) error {
 		if cfg.Router != RouterEnvoy {
 			return &ConflictError{A: extproc, B: dataplane,
 				Why: "an additional ext_proc filter requires dataplane " + RouterEnvoy}
+		}
+	}
+	// Check the raw value. A value with no name, such as "/ca.crt", parses to
+	// an empty ConfigMap, which cfg cannot tell from unset.
+	if r.String("atenet.egress.upstreamCABundleConfigMap") != "" {
+		bundle, _ := r.Value("atenet.egress.upstreamCABundleConfigMap")
+		ref := cfg.EgressUpstreamCABundle
+		if len(validation.IsDNS1123Subdomain(ref.ConfigMap)) > 0 || len(validation.IsConfigMapKey(ref.Key)) > 0 {
+			return &InvalidError{Value: bundle, Want: "a ConfigMap name, or NAME/KEY"}
+		}
+		// TODO: remove when the flag is also supported in agentgateway.
+		if cfg.Router != RouterEnvoy {
+			return &ConflictError{A: bundle, B: dataplane,
+				Why: "an egress upstream CA bundle requires dataplane " + RouterEnvoy}
 		}
 	}
 	// A gate the components do not know makes each of them refuse to start, so

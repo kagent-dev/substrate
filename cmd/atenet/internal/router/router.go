@@ -39,6 +39,7 @@ import (
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/api/credprovider/v1"
 	"go.ate.dev/substrate/cmd/atenet/internal/router/egress"
+	"go.ate.dev/substrate/cmd/atenet/internal/router/egress/tokenexchange"
 	"go.ate.dev/substrate/cmd/atenet/internal/router/extproc"
 	"go.ate.dev/substrate/cmd/atenet/internal/router/ingress"
 	"go.ate.dev/substrate/internal/ateapiauth"
@@ -46,6 +47,7 @@ import (
 	"go.ate.dev/substrate/internal/k8sresolver"
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/serverboot"
+	"go.ate.dev/substrate/internal/serverboot/pprofserver"
 	"go.ate.dev/substrate/internal/version"
 )
 
@@ -70,6 +72,9 @@ type RouterServer struct {
 }
 
 func NewRouterServer(cfg routerConfig) (*RouterServer, error) {
+	if cfg.Gates == nil {
+		return nil, errors.New("routerConfig.Gates must be set")
+	}
 	var clientset kubernetes.Interface
 
 	// Only ingress needs Kubernetes: the EndpointSlice resolver for the ateapi
@@ -166,6 +171,7 @@ func (s *RouterServer) Run(ctx context.Context) error {
 	// stays 200 for liveness.
 	readiness := &serverboot.Readiness{}
 	go serverboot.StartMetricsServer(ctx, s.cfg.MetricsAddr)
+	go pprofserver.Start(ctx, s.cfg.Pprof)
 	go serverboot.StartHealthServer(ctx, s.cfg.HealthAddr, readiness)
 
 	dialOpts, err := ateapiauth.DialOptions(ateapiauth.ClientConfig{
@@ -253,6 +259,12 @@ func (s *RouterServer) Run(ctx context.Context) error {
 			slog.InfoContext(ctx, "egress credential injection enabled",
 				slog.String("provider", address),
 				slog.String("provider_name", providerName))
+		}
+
+		// TODO(#1661): pass the client to egress.New once the handler injects
+		// exchanged tokens.
+		if _, err := tokenexchange.New(s.cfg.TokenExchangeCAFile); err != nil {
+			return fmt.Errorf("loading --token-exchange-ca-file: %w", err)
 		}
 
 		egressHandler := egress.New(s.apiClient, loadActorIdentityRoots, s.cfg.EgressPolicyCacheTTL, providers)

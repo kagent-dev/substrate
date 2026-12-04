@@ -19,10 +19,15 @@ Each module implements the TestType hooks, called in lifecycle order:
   validate(test)        preflight, before any cluster work. Raises
                         ValueError on a malformed entry; may normalize it
                         (nighthawk-ingress requires workerCount).
+  check_workloads(test) after the checkout, before any cluster work, for
+                        every test: raises ValueError if the test's
+                        workloads can't be resolved from the checkout.
   build_image(commit)   builds + pushes the runner image; called lazily,
                         once per (target cluster, type).
-  pre_test(test)        after deploy_substrate, before deploy_workloads —
-                        the type's chance to shape the cluster.
+  pre_test(test)        after deploy_substrate, before workloads: the
+                        type's chance to shape the cluster.
+  workloads(test)       installs the workloads the test needs (see
+                        workloads/) and waits until they are ready.
   job_tmpl(manifests_dir)
                         path of the type's own Job template.
   job_subs(test)        the type's ${...} substitutions for it. The test
@@ -30,8 +35,14 @@ Each module implements the TestType hooks, called in lifecycle order:
                         orchestrator renders the template, submits the
                         Job, waits, tails logs, deletes it.
 
-No post_test hook: teardown is type-independent today. Name it here when
-a type needs one.
+  teardown_workloads()  cleans up type-specific workloads. The sweep
+                        before each test calls it for every type.
+
+  USES_SHARED_WORKLOADS
+                        True when the type's workloads come from
+                        benchmarking/workloads/deploy.sh, so the shared
+                        delete runs at teardown. A type with False deletes
+                        its own workloads in teardown_workloads().
 
 Adding a test type = one new module here + one entry in TYPES.
 """
@@ -39,21 +50,27 @@ Adding a test type = one new module here + one entry in TYPES.
 from typing import Any, Protocol
 
 from testtypes import locust
+from testtypes import nighthawk_egress
 from testtypes import nighthawk_ingress
 
 
 class TestType(Protocol):
     TEST_TYPE: str
+    USES_SHARED_WORKLOADS: bool
 
     def validate(self, test: dict[str, Any]) -> None: ...
+    def check_workloads(self, test: dict[str, Any]) -> None: ...
     def build_image(self, commit: str) -> str: ...
     def pre_test(self, test: dict[str, Any]) -> None: ...
+    def workloads(self, test: dict[str, Any]) -> None: ...
     def job_tmpl(self, manifests_dir: str) -> str: ...
     def job_subs(self, test: dict[str, Any]) -> dict[str, Any]: ...
+    def teardown_workloads(self) -> None: ...
 
 
 TYPES: dict[str, TestType] = {
     locust.TEST_TYPE: locust,
+    nighthawk_egress.TEST_TYPE: nighthawk_egress,
     nighthawk_ingress.TEST_TYPE: nighthawk_ingress,
 }
 
@@ -62,5 +79,15 @@ TYPES: dict[str, TestType] = {
 # (orchestrator, run-dev.sh, the unit tests) fails at import instead of
 # mid-benchmark.
 for _name, _mod in TYPES.items():
-    for _hook in ("validate", "build_image", "pre_test", "job_tmpl", "job_subs"):
+    for _hook in (
+        "validate",
+        "check_workloads",
+        "build_image",
+        "pre_test",
+        "workloads",
+        "job_tmpl",
+        "job_subs",
+        "teardown_workloads",
+        "USES_SHARED_WORKLOADS",
+    ):
         assert hasattr(_mod, _hook), f"test type {_name!r} missing hook {_hook!r}"

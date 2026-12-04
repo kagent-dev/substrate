@@ -24,6 +24,7 @@ import (
 	"go.ate.dev/substrate/cmd/ateapi/internal/store"
 	"go.ate.dev/substrate/cmd/ateapi/internal/workercache"
 	"go.ate.dev/substrate/internal/localjwtauthority"
+	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/resources"
 	"go.ate.dev/substrate/internal/volume"
 	"go.ate.dev/substrate/internal/volume/csi"
@@ -39,7 +40,6 @@ import (
 type RPCService struct {
 	ateapi.UnimplementedControlServer
 	impl                  serviceStore
-	persistence           serviceStore
 	workerCache           *workercache.Cache
 	dialer                *AteletDialer
 	csiDriverConfigLister atelisters.CSIDriverConfigLister
@@ -49,6 +49,7 @@ type RPCService struct {
 	mu                    sync.RWMutex
 	volumePlugins         map[string]volume.VolumePluginControlPlane
 	objectStorePlugin     objectstore.ControlProviderClient
+	gates                 *preview.Gates
 
 	actorJWTIssuer string
 	actorIDJWTPool localjwtauthority.Pool
@@ -62,7 +63,8 @@ type VolumePluginRegistry interface {
 }
 
 // NewRPCService creates an instance of the ControlServer service. This is what
-// implements the outward-facing RPC interface.
+// implements the outward-facing RPC interface. It also returns the ServiceImpl
+// the service uses, for in-process writers such as the ActorTemplateReconciler.
 //
 // instruments may be nil; the record helpers no-op.
 //
@@ -75,6 +77,8 @@ type VolumePluginRegistry interface {
 //
 // snapshotLocation is ate-api-server's cluster-wide --snapshot-location; see
 // resolveSnapshotLocation.
+//
+// gates are ate-api-server's preview gates.
 func NewRPCService(
 	persistence store.Interface,
 	workerCache *workercache.Cache,
@@ -89,12 +93,12 @@ func NewRPCService(
 	actorJWTIssuer string,
 	actorIDJWTPool localjwtauthority.Pool,
 	snapshotLocation string,
-) *RPCService {
-	impl := newServiceImpl(persistence, storageClassLister)
+	gates *preview.Gates,
+) (*RPCService, *ServiceImpl) {
+	impl := newServiceImpl(persistence, storageClassLister, gates)
 	impl.clusterSnapshotLocation = snapshotLocation
 	s := &RPCService{
 		impl:                  impl,
-		persistence:           persistence,
 		workerCache:           workerCache,
 		csiDriverConfigLister: csiDriverConfigLister,
 		dialer:                dialer,
@@ -103,11 +107,12 @@ func NewRPCService(
 		objectStorePlugin:     objectStorePlugin,
 		actorJWTIssuer:        actorJWTIssuer,
 		actorIDJWTPool:        actorIDJWTPool,
+		gates:                 gates,
 	}
-	s.actorWorkflow = NewActorWorkflow(impl, workerCache, dialer, storageClassLister, instruments, egressGatewayAddress, s, actorWorkflowDeadline, objectStorePlugin)
+	s.actorWorkflow = NewActorWorkflow(impl, workerCache, dialer, storageClassLister, instruments, egressGatewayAddress, s, actorWorkflowDeadline, objectStorePlugin, gates)
 	s.actorWorkflow.clusterSnapshotLocation = snapshotLocation
-	s.workerWorkflow = NewWorkerWorkflow(impl, dialer)
-	return s
+	s.workerWorkflow = NewWorkerWorkflow(impl, dialer, gates)
+	return s, impl
 }
 
 // serviceStore enumerates the exact storage methods needed by
@@ -120,26 +125,35 @@ type serviceStore interface {
 	CreateEgressPolicy(ctx context.Context, actorRef resources.ActorRef, policy *ateapi.EgressPolicy) (*ateapi.EgressPolicy, error)
 	GetEgressPolicy(ctx context.Context, actorRef resources.ActorRef) (*ateapi.EgressPolicy, error)
 	UpdateEgressPolicy(ctx context.Context, actorRef resources.ActorRef, precondition store.Precondition, mutate func(*ateapi.EgressPolicy) error) (*ateapi.EgressPolicy, error)
-	DeleteEgressPolicy(ctx context.Context, actorRef resources.ActorRef, precondition store.DeletePreconditions) (*ateapi.EgressPolicy, error)
+	DeleteEgressPolicy(ctx context.Context, actorRef resources.ActorRef, precondition store.Precondition) (*ateapi.EgressPolicy, error)
 	GetTag(ctx context.Context, tagRef resources.TagRef) (*ateapi.Tag, error)
 	ListTags(ctx context.Context, atespace string, opts store.ListOptions) (store.ListResponse[*ateapi.Tag], error)
 	UpdateTag(ctx context.Context, tagRef resources.TagRef, precondition store.Precondition, mutate func(toUpdate *ateapi.Tag) error) (*ateapi.Tag, error)
-	DeleteTag(ctx context.Context, tagRef resources.TagRef, precondition store.DeletePreconditions) (*ateapi.Tag, error)
+	DeleteTag(ctx context.Context, tagRef resources.TagRef, precondition store.Precondition) (*ateapi.Tag, error)
+	CreateExternalVolume(ctx context.Context, volume *ateapi.ExternalVolume) (*ateapi.ExternalVolume, error)
+	GetExternalVolume(ctx context.Context, volumeRef resources.ExternalVolumeRef) (*ateapi.ExternalVolume, error)
+	ListExternalVolumes(ctx context.Context, atespace string, opts store.ListOptions) (store.ListResponse[*ateapi.ExternalVolume], error)
+	DeleteExternalVolume(ctx context.Context, volumeRef resources.ExternalVolumeRef, precondition store.Precondition) (*ateapi.ExternalVolume, error)
 	CreateAtespace(ctx context.Context, atespace *ateapi.Atespace) (*ateapi.Atespace, error)
 	GetAtespace(ctx context.Context, name string) (*ateapi.Atespace, error)
 	ListAtespaces(ctx context.Context, opts store.ListOptions) (store.ListResponse[*ateapi.Atespace], error)
-	DeleteAtespace(ctx context.Context, name string, precondition store.DeletePreconditions) (*ateapi.Atespace, error)
+	DeleteAtespace(ctx context.Context, name string, precondition store.Precondition) (*ateapi.Atespace, error)
+	CreateCSIDriver(ctx context.Context, driver *ateapi.CsiDriver) (*ateapi.CsiDriver, error)
+	GetCSIDriver(ctx context.Context, name string) (*ateapi.CsiDriver, error)
+	ListCSIDrivers(ctx context.Context, opts store.ListOptions) (store.ListResponse[*ateapi.CsiDriver], error)
+	UpdateCSIDriver(ctx context.Context, name string, precondition store.Precondition, mutate func(toUpdate *ateapi.CsiDriver) error) (*ateapi.CsiDriver, error)
+	DeleteCSIDriver(ctx context.Context, name string, precondition store.Precondition) (*ateapi.CsiDriver, error)
 	CreateGlobalAccessPolicy(ctx context.Context, policy *ateapi.AccessPolicy) (*ateapi.AccessPolicy, error)
 	GetGlobalAccessPolicy(ctx context.Context) (*ateapi.AccessPolicy, error)
 	UpdateGlobalAccessPolicy(ctx context.Context, precondition store.Precondition, mutate func(*ateapi.AccessPolicy) error) (*ateapi.AccessPolicy, error)
 	CreateAtespaceAccessPolicy(ctx context.Context, name string, policy *ateapi.AccessPolicy) (*ateapi.AccessPolicy, error)
 	GetAtespaceAccessPolicy(ctx context.Context, name string) (*ateapi.AccessPolicy, error)
 	UpdateAtespaceAccessPolicy(ctx context.Context, name string, precondition store.Precondition, mutate func(*ateapi.AccessPolicy) error) (*ateapi.AccessPolicy, error)
-	DeleteAtespaceAccessPolicy(ctx context.Context, name string, precondition store.DeletePreconditions) (*ateapi.AccessPolicy, error)
+	DeleteAtespaceAccessPolicy(ctx context.Context, name string, precondition store.Precondition) (*ateapi.AccessPolicy, error)
 	CreateActorTemplate(ctx context.Context, template *ateapi.ActorTemplate) (*ateapi.ActorTemplate, error)
 	GetActorTemplate(ctx context.Context, templateRef resources.ActorTemplateRef) (*ateapi.ActorTemplate, error)
 	ListActorTemplates(ctx context.Context, atespace string, opts store.ListOptions) (store.ListResponse[*ateapi.ActorTemplate], error)
-	DeleteActorTemplate(ctx context.Context, templateRef resources.ActorTemplateRef, precondition store.DeletePreconditions) (*ateapi.ActorTemplate, error)
+	DeleteActorTemplate(ctx context.Context, templateRef resources.ActorTemplateRef, precondition store.Precondition) (*ateapi.ActorTemplate, error)
 	ListWorkers(ctx context.Context, opts store.ListOptions) (store.ListResponse[*ateapi.Worker], error)
 	GetWorker(ctx context.Context, name string) (*ateapi.Worker, error)
 	ListWorkerAssignments(ctx context.Context, workerName string, opts store.ListOptions) (store.ListResponse[*ateapi.ActorAssignment], error)
@@ -183,6 +197,8 @@ type ServiceImpl struct {
 	// clusterSnapshotLocation is ate-api-server's --snapshot-location; see
 	// resolveSnapshotLocation.
 	clusterSnapshotLocation string
+
+	gates *preview.Gates
 }
 
 var _ store.Interface = (*ServiceImpl)(nil)
@@ -192,10 +208,12 @@ var _ store.Interface = (*ServiceImpl)(nil)
 func newServiceImpl(
 	persistence store.Interface,
 	storageClassLister storagev1listers.StorageClassLister,
+	gates *preview.Gates,
 ) *ServiceImpl {
 	s := &ServiceImpl{
 		store:              persistence,
 		storageClassLister: storageClassLister,
+		gates:              gates,
 	}
 	return s
 }

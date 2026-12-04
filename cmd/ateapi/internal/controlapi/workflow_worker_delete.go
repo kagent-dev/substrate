@@ -70,7 +70,7 @@ func (w *WorkerWorkflow) giveUpOnNode(nodeName string) {
 // record in place, and a retry fast-forwards past whatever the previous attempt
 // already did. An absent Worker is NOT_FOUND rather than success; idempotency
 // belongs to the caller, which knows whether that is the state it wanted.
-func (w *WorkerWorkflow) DeleteWorker(ctx context.Context, name string, precondition store.DeletePreconditions) (*ateapi.Worker, error) {
+func (w *WorkerWorkflow) DeleteWorker(ctx context.Context, name string, precondition store.Precondition) (*ateapi.Worker, error) {
 	ctx = preview.ContextWithOptIn(ctx)
 	worker, err := w.ensureMarkedForDeletion(ctx, name, precondition)
 	if err != nil {
@@ -90,7 +90,7 @@ func (w *WorkerWorkflow) DeleteWorker(ctx context.Context, name string, precondi
 // ensureMarkedForDeletion sets the Worker's delete_time, checking
 // precondition, and drains it, returning the stored copy. Skips when a
 // previous attempt already marked the Worker.
-func (w *WorkerWorkflow) ensureMarkedForDeletion(ctx context.Context, name string, precondition store.DeletePreconditions) (_ *ateapi.Worker, err error) {
+func (w *WorkerWorkflow) ensureMarkedForDeletion(ctx context.Context, name string, precondition store.Precondition) (_ *ateapi.Worker, err error) {
 	ctx, done := stepSpan(ctx, "MarkWorkerForDeletion")
 	defer func() { err = done(err) }()
 
@@ -115,13 +115,13 @@ func (w *WorkerWorkflow) ensureMarkedForDeletion(ctx context.Context, name strin
 	}
 	if err != nil {
 		if errors.Is(err, store.ErrUIDConflict) {
-			return nil, apierror.Aborted("Worker %s does not have uid %s", name, precondition.UID)
+			return nil, apierror.Aborted("Worker %s does not have uid %s", name, precondition.UID).WithCause(err)
 		}
 		if errors.Is(err, store.ErrVersionConflict) {
-			return nil, apierror.Aborted("concurrent update conflict, please retry")
+			return nil, apierror.Aborted("concurrent update conflict, please retry").WithCause(err)
 		}
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, apierror.NotFound("Worker %s not found", name)
+			return nil, apierror.NotFound("Worker %s not found", name).WithCause(err)
 		}
 		return nil, fmt.Errorf("while marking worker for deletion: %w", err)
 	}
@@ -284,7 +284,7 @@ func releaseWriteError(name string, err error) error {
 	case err == nil, errors.Is(err, store.ErrNotFound):
 		return nil
 	case errors.Is(err, store.ErrUIDConflict), errors.Is(err, store.ErrVersionConflict):
-		return apierror.Aborted("concurrent update conflict, please retry")
+		return apierror.Aborted("concurrent update conflict, please retry").WithCause(err)
 	default:
 		return fmt.Errorf("while releasing actor from worker %s: %w", name, err)
 	}
@@ -343,7 +343,7 @@ func (w *WorkerWorkflow) reclaimActorStateOnNode(ctx context.Context, worker *at
 		ActorUid:              actor.GetMetadata().GetUid(),
 		ActorTemplateAtespace: actor.GetActorTemplate().GetAtespace(),
 		ActorTemplateName:     actor.GetActorTemplate().GetName(),
-		Spec:                  fallbackWorkloadSpec(actor),
+		Spec:                  fallbackWorkloadSpec(w.gates, actor),
 	})
 	switch status.Code(err) {
 	case codes.OK:
@@ -369,20 +369,20 @@ func (w *WorkerWorkflow) finalizeDeleted(ctx context.Context, worker *ateapi.Wor
 	// Only the uid guards the delete. Each actor the sweep releases updates the
 	// Worker's allocation and moves its version. The uid still refuses a Worker
 	// replaced by a new incarnation.
-	precondition := store.DeletePreconditions{UID: worker.GetMetadata().GetUid()}
+	precondition := store.Precondition{UID: worker.GetMetadata().GetUid()}
 	deleted, err := w.store.DeleteWorker(ctx, name, precondition)
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
-			return nil, apierror.NotFound("Worker %s not found", name)
+			return nil, apierror.NotFound("Worker %s not found", name).WithCause(err)
 		case errors.Is(err, store.ErrUIDConflict):
-			return nil, apierror.Aborted("Worker %s does not have uid %s", name, precondition.UID)
+			return nil, apierror.Aborted("Worker %s does not have uid %s", name, precondition.UID).WithCause(err)
 		case errors.Is(err, store.ErrVersionConflict):
-			return nil, apierror.Aborted("concurrent update conflict, please retry")
+			return nil, apierror.Aborted("concurrent update conflict, please retry").WithCause(err)
 		case errors.Is(err, store.ErrFailedPrecondition):
 			// The sweep released every Actor that names this Worker, so a
 			// leftover assignment means the store is inconsistent.
-			return nil, apierror.Internal("Worker %s still holds assignments after its Actors were released", name)
+			return nil, apierror.Internal("Worker %s still holds assignments after its Actors were released", name).WithCause(err)
 		}
 		return nil, fmt.Errorf("while deleting worker from DB: %w", err)
 	}

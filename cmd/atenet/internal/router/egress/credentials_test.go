@@ -76,19 +76,26 @@ func withAuthorization(md *extproc.RequestMetadata) *extproc.RequestMetadata {
 // and overwrite the header the request carries.
 func TestInjectionOnRequestLegs(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		leg    string
-		policy *ateapi.EgressPolicy
+		name      string
+		leg       string
+		policy    *ateapi.EgressPolicy
+		websocket bool
 	}{
 		{name: "https", leg: extproc.EgressTLSMITMFilterChainName, policy: credentialInjectionPolicySample("api.example.com")},
 		{name: "http", leg: extproc.EgressCleartextFilterChainName, policy: cleartextInjectionPolicy("api.example.com")},
+		{name: "wss handshake", leg: extproc.EgressTLSMITMFilterChainName, policy: credentialInjectionPolicySample("api.example.com"), websocket: true},
+		{name: "ws handshake", leg: extproc.EgressCleartextFilterChainName, policy: cleartextInjectionPolicy("api.example.com"), websocket: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			provider := &fakeProvider{resp: bearerTokenResponse("s3cr3t\n")}
 			h := injectionHandlerFor(tc.policy, provider, injectionProviderName)
 
-			res, err := h.HandleRequestHeaders(context.Background(),
-				withAuthorization(innerMetadata(tc.leg, "GET", "api.example.com", nil)))
+			md := withAuthorization(innerMetadata(tc.leg, "GET", "api.example.com", nil))
+			if tc.websocket {
+				md.Headers["connection"] = "Upgrade"
+				md.Headers["upgrade"] = "websocket"
+			}
+			res, err := h.HandleRequestHeaders(context.Background(), md)
 			if err != nil {
 				t.Fatalf("HandleRequestHeaders: %v", err)
 			}
@@ -459,6 +466,48 @@ func TestActorJWTInjectionDenials(t *testing.T) {
 					_, err := h.HandleRequestHeaders(context.Background(), md)
 					wantStatus(t, err, tc.want)
 				})
+			}
+		})
+	}
+}
+
+// A token exchange entry denies even with a provider configured, so its empty
+// credential_uri is never fetched.
+func TestTokenExchangeInjectionDenied(t *testing.T) {
+	for _, leg := range requestLegs {
+		t.Run(leg, func(t *testing.T) {
+			provider := &fakeProvider{resp: bearerTokenResponse("s3cr3t")}
+			h := injectionHandlerFor(replaceHeadersPolicy(leg, &ateapi.CredentialHeader{
+				Header: "authorization",
+				Prefix: "Bearer ",
+				TokenExchange: &ateapi.TokenExchangeSource{
+					TokenUrl:        "https://sts.example.com/token",
+					SubjectActorJwt: &ateapi.ActorJwtSource{Audiences: []string{"https://sts.example.com"}, ExpirationSeconds: 900},
+					Audiences:       []string{"https://api.example.com"},
+				},
+			}), provider, "")
+			_, err := h.HandleRequestHeaders(context.Background(),
+				withAuthorization(innerMetadata(leg, "GET", "api.example.com", nil)))
+			wantStatus(t, err, envoy_type.StatusCode_InternalServerError)
+			if provider.got != nil {
+				t.Errorf("provider was asked for %v, want no fetch", provider.got)
+			}
+		})
+	}
+}
+
+// An entry with no source this gateway knows denies instead of asking the
+// provider for an empty credential_uri.
+func TestInjectionWithoutSourceDenied(t *testing.T) {
+	for _, leg := range requestLegs {
+		t.Run(leg, func(t *testing.T) {
+			provider := &fakeProvider{resp: bearerTokenResponse("s3cr3t")}
+			h := injectionHandlerFor(replaceHeadersPolicy(leg, &ateapi.CredentialHeader{Header: "authorization"}), provider, "")
+			_, err := h.HandleRequestHeaders(context.Background(),
+				withAuthorization(innerMetadata(leg, "GET", "api.example.com", nil)))
+			wantStatus(t, err, envoy_type.StatusCode_InternalServerError)
+			if provider.got != nil {
+				t.Errorf("provider was asked for %v, want no fetch", provider.got)
 			}
 		})
 	}

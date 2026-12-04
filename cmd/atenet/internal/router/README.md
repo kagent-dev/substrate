@@ -105,7 +105,7 @@ rule, `egress_passthrough` under a `tls_passthrough` rule, and `denied`, which
 matches no chain and closes the connection, when neither covers the SNI. The
 passthrough chain resolves the SNI and relays the bytes to it on the dialed
 port; the address the actor dialed plays no part (see
-`docs/guides/network-egress.md`).
+`docs/guides/egress-traffic.md`).
 
 Identity on the request legs is `dev.ate.actor.identity`, the actor's SPIFFE
 ID that the outer chain set from the verified peer certificate and shares with
@@ -119,7 +119,9 @@ tunnel can write any of this; a callout without an identity is refused.
 Policies are read through a per-actor cache (`--egress-policy-cache-ttl`, 10s
 by default; 0 disables it). The TTL is exactly how stale a decision can be: a
 create, update or delete is visible to new requests within one TTL, and a
-deleted policy becomes a deny. Every policy denial answers a fixed
+deleted policy becomes a deny. Entries are keyed by atespace and actor name,
+so an actor recreated under the same name is decided with its predecessor's
+policy until the entry expires. Every policy denial answers a fixed
 `egress denied` body; the reason is in the sidecar's log.
 
 Credential injection (`replace_headers`) runs on both request legs: a header
@@ -201,6 +203,22 @@ ingress dataplane, `atenet-egress` the egress gateway.
 
 `--atenet-dataplane` selects the dataplane for both Deployments. Each gateway has
 its own static configuration because ingress and egress scale independently.
+
+## Kernel socket buffers
+
+A client that reads slowly makes the bytes Envoy relays to it wait in the
+kernel's socket queues. That memory is charged to the Envoy container but
+missing from Envoy's statistics. The router sets `TCP_NOTSENT_LOWAT` to
+16 KiB on the Envoy ingress router's TCP sockets, through the xDS
+configuration: the ones its TLS listeners accept from clients and the ones it
+dials to atunnel. A slow reader then backs data up behind Envoy's buffer
+limits instead of in the kernel.
+
+The option is set on the listening socket, and the connections it accepts
+inherit it. Internal listeners and clusters have no kernel sockets and get
+none. The router doesn't set `SO_SNDBUF` or `SO_RCVBUF`: a fixed buffer size
+turns off the kernel's autotuning and caps a connection at about the buffer
+size per round trip.
 
 ## Ingress client authentication and authorization
 

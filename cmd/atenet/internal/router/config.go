@@ -22,6 +22,8 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 
 	"go.ate.dev/substrate/cmd/atenet/internal/router/ingress"
+	"go.ate.dev/substrate/internal/preview"
+	"go.ate.dev/substrate/internal/serverboot/pprofserver"
 )
 
 type atenetRouter string
@@ -179,15 +181,26 @@ type routerConfig struct {
 	// the cache.
 	EgressPolicyCacheTTL time.Duration
 
+	// Gates are the router's preview gates.
+	Gates *preview.Gates
+
+	// IngressCache configures the ingress-cache filter. It only applies with
+	// the IngressCache preview gate.
+	IngressCache IngressCacheConfig
+
 	// CredentialProvider configures egress credential injection on the MITM leg.
 	// Only the egress gateway sets it, and only when injection is enabled: a
 	// CredentialProvider with no Addresses leaves the injector disabled, so a
 	// request that needs an injection is denied. See egress.Handler.
 	CredentialProvider credentialProviderConfig
+	// TokenExchangeCAFile holds PEM certificates the egress gateway trusts for
+	// token exchange endpoints, in addition to the system roots.
+	TokenExchangeCAFile string
 
 	LogLevel    string
 	MetricsAddr string
 	HealthAddr  string
+	Pprof       *pprofserver.Config
 	// OtlpCollectorAddress is the OTLP gRPC collector that Envoy reports
 	// tracing spans to, as host:port or an http:// URL. It defaults to
 	// OTEL_EXPORTER_OTLP_ENDPOINT — Envoy gets its whole configuration over
@@ -305,6 +318,9 @@ func (c routerConfig) validate() error {
 		return err
 	}
 	if err := c.CredentialProvider.validate(); err != nil {
+		return err
+	}
+	if err := c.Pprof.Validate(); err != nil {
 		return err
 	}
 

@@ -15,8 +15,10 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"net/http"
+	"sync/atomic"
 
 	"github.com/gorilla/websocket"
 	"github.com/spf13/cobra"
@@ -26,12 +28,30 @@ var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool { return true },
 }
 
+// websocketNextProtos makes the websocket origin prefer HTTP/2 over TLS, as
+// most public origins do. It takes a WebSocket handshake over HTTP/1.1 only,
+// so a proxy that lets ALPN pick h2 for the handshake fails against it.
+var websocketNextProtos = []string{"h2", "http/1.1"}
+
 func newWebsocketHandler(echo bool) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
+	})
+
+	// /hang never answers: it returns once the request's connection closes.
+	// /hanging reports how many /hang requests are waiting, so a test can
+	// suspend the actor while one is in flight.
+	var hanging atomic.Int64
+	mux.HandleFunc("/hang", func(_ http.ResponseWriter, r *http.Request) {
+		hanging.Add(1)
+		defer hanging.Add(-1)
+		<-r.Context().Done()
+	})
+	mux.HandleFunc("/hanging", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, hanging.Load())
 	})
 
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
@@ -84,7 +104,7 @@ func newWebsocketCmd() *cobra.Command {
 				Handler: newWebsocketHandler(echo),
 			}
 			log.Printf("testserver websocket: listening on %s", listenAddress)
-			return serveHTTP(server, certFile, keyFile)
+			return serveHTTP(server, certFile, keyFile, websocketNextProtos)
 		},
 	}
 	cmd.Flags().StringVar(&listenAddress, "listen", ":80", "Address the websocket server serves cleartext on.")

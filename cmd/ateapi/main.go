@@ -31,16 +31,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/spf13/pflag"
-	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/api/objectstore/v1"
 	"go.ate.dev/substrate/cmd/ateapi/internal/apiauthn"
 	"go.ate.dev/substrate/cmd/ateapi/internal/authz"
 	"go.ate.dev/substrate/cmd/ateapi/internal/controlapi"
+	"go.ate.dev/substrate/cmd/ateapi/internal/server"
 	"go.ate.dev/substrate/cmd/ateapi/internal/store/atepg"
-	"go.ate.dev/substrate/cmd/ateapi/internal/workercache"
-	"go.ate.dev/substrate/cmd/ateapi/internal/workerservice"
 	"go.ate.dev/substrate/internal/apiconfig"
-	"go.ate.dev/substrate/internal/ateinterceptors"
 	"go.ate.dev/substrate/internal/credbundle"
 	"go.ate.dev/substrate/internal/installdefaults"
 	"go.ate.dev/substrate/internal/localca"
@@ -50,25 +47,16 @@ import (
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/resources"
 	"go.ate.dev/substrate/internal/serverboot"
+	"go.ate.dev/substrate/internal/serverboot/pprofserver"
 	"go.ate.dev/substrate/internal/version"
-	"go.ate.dev/substrate/internal/volume"
 	"go.ate.dev/substrate/pkg/client/clientset/versioned"
-	"go.ate.dev/substrate/pkg/client/informers/externalversions"
-	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/otel"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/keepalive"
-	"google.golang.org/grpc/reflection"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
-	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
-
-// maxRPCDeadline is the max deadline for all RPC methods exposed by this server.
-const maxRPCDeadline = 10 * time.Minute
 
 const minResyncInterval = 250 * time.Millisecond
 
@@ -78,6 +66,7 @@ var (
 	listenAddr           = pflag.String("grpc-listen-addr", ":443", "Address and port the gRPC server should listen on.")
 	metricsListenAddr    = pflag.String("metrics-listen-addr", ":9090", "Address and port the prometheus metrics server should listen on.")
 	healthListenAddr     = pflag.String("health-listen-addr", ":9091", "Address and port the /readyz and /healthz probe server should listen on.")
+	pprofCfg             = pprofserver.RegisterFlags(pflag.CommandLine)
 	grpcServerCredBundle = pflag.String("grpc-server-cred-bundle", "", "File with the server TLS credential bundle.")
 
 	authenticationConfigFile          = pflag.String("authentication-config", "", "YAML file configuring trusted JWT providers.")
@@ -94,8 +83,8 @@ var (
 	// These SPIFFE IDs hold the matching system component role when they call
 	// over mTLS.
 	controllerSPIFFEID       = pflag.String("controller-spiffe-id", installdefaults.ControllerSPIFFEID(installdefaults.NamespaceFromPodEnv()), "mTLS SPIFFE ID of ate-controller. Holds the controller authz role, which manages workers.")
-	egressGatewaySPIFFEIDs   = pflag.StringArray("egress-gateway-spiffe-id", []string{installdefaults.EgressSPIFFEID(installdefaults.NamespaceFromPodEnv())}, "mTLS SPIFFE IDs of atenet-egress and any other client that holds the egress_gateway authz role, which reads and lists actors and reads their egress policies. Repeat the flag for each ID.")
-	ingressRouterSPIFFEID    = pflag.String("ingress-router-spiffe-id", installdefaults.RouterSPIFFEID(installdefaults.NamespaceFromPodEnv()), "mTLS SPIFFE ID of atenet-router. Holds the ingress_router authz role, which resumes and lists actors.")
+	egressGatewaySPIFFEIDs   = pflag.StringSlice("egress-gateway-spiffe-id", []string{installdefaults.EgressSPIFFEID(installdefaults.NamespaceFromPodEnv())}, "mTLS SPIFFE IDs of atenet-egress and any other client that holds the egress_gateway authz role, which reads and lists actors and reads their egress policies. Repeat the flag for each ID.")
+	ingressRouterSPIFFEIDs   = pflag.StringSlice("ingress-router-spiffe-id", []string{installdefaults.RouterSPIFFEID(installdefaults.NamespaceFromPodEnv())}, "mTLS SPIFFE IDs of atenet-router and any other client that holds the ingress_router authz role, which resumes and lists actors. Repeat the flag for each ID.")
 	apiServerSidecarSPIFFEID = pflag.String("api-server-sidecar-spiffe-id", installdefaults.APIServerSPIFFEID(installdefaults.NamespaceFromPodEnv()), "mTLS SPIFFE ID of the ate-api-server pod, which its sidecars share. Holds the api_server_sidecar role, which reads actors so the objectstore control plugin can scope their storage credentials.")
 
 	actorIDJWTPoolFile          = pflag.String("actor-id-jwt-pool", "", "The file that contains the serialized JWT authority pool for signing actor JWTs")
@@ -112,10 +101,11 @@ var (
 	drainTimeout = pflag.Duration("drain-timeout", 15*time.Second, "Deadline for the graceful gRPC drain on shutdown. In-flight RPCs still running past it are forcefully cancelled.")
 
 	objectStorePluginSocket = pflag.String("objectstore-plugin-socket", "/run/objectstore-plugin/control.sock", "Unix socket of the control object-store plugin that external snapshots are deleted and copied through.")
-	snapshotLocation        = pflag.String("snapshot-location", "", "Base object-storage URI (for example gs://BUCKET/PREFIX/) that actor snapshots are stored under. Required unless the PerTemplateSnapshotLocation preview gate is enabled; with the gate, an actor template's snapshotConfig.storageLocation overrides it.")
+	snapshotLocation        = pflag.String("snapshot-location", "", "Base object-storage URI (for example gs://BUCKET/PREFIX/) that actor snapshots are stored under. For gs://, keep BUCKET and PREFIX within 338 characters together, or actors under it may each get a token from STS instead of a locally minted one. Required unless the PerTemplateSnapshotLocation preview gate is enabled; with the gate, an actor template's snapshotConfig.storageLocation overrides it.")
 
-	templateResyncInterval = pflag.Duration("template-resync-interval", 20*time.Second, fmt.Sprintf("Interval between actor template resyncs. Must be at least %s.", minResyncInterval))
-	actorWorkflowDeadline  = pflag.Duration("actor-workflow-deadline", 5*time.Minute, "Maximum wall-clock duration of a single Resume/Suspend workflow; raise it for slow image registries.")
+	templateResyncInterval    = pflag.Duration("template-resync-interval", 20*time.Second, fmt.Sprintf("Interval between actor template resyncs. Must be at least %s.", minResyncInterval))
+	templateReconcilerWorkers = pflag.Int("template-reconciler-workers", controlapi.DefaultTemplateReconcilerWorkers, "Number of concurrent workers per replica reconciling actor templates. Must be at least 1.")
+	actorWorkflowDeadline     = pflag.Duration("actor-workflow-deadline", 5*time.Minute, "Maximum wall-clock duration of a single Resume/Suspend workflow; raise it for slow image registries.")
 
 	showVersion  = pflag.Bool("version", false, "Print version and exit.")
 	previewFlags = pflag.StringSlice("preview", nil, "Preview gates to enable.")
@@ -151,8 +141,12 @@ func main() {
 		serverboot.Fatal(ctx, "Invalid PostgreSQL configuration", err)
 	}
 
-	if err := preview.Init(*previewFlags...); err != nil {
+	previewGates, err := preview.New(*previewFlags...)
+	if err != nil {
 		serverboot.Fatal(ctx, "Invalid --preview", err)
+	}
+	if err := pprofCfg.Validate(); err != nil {
+		serverboot.Fatal(ctx, "Invalid pprof configuration", err)
 	}
 
 	if err := rejectStorageEnv(); err != nil {
@@ -162,6 +156,9 @@ func main() {
 	slog.InfoContext(ctx, "ateapi starting", slog.String("version", version.Version))
 	if *templateResyncInterval < minResyncInterval {
 		serverboot.Fatal(ctx, "Invalid --template-resync-interval", fmt.Errorf("must be at least %s", minResyncInterval))
+	}
+	if *templateReconcilerWorkers < 1 {
+		serverboot.Fatal(ctx, "Invalid --template-reconciler-workers", errors.New("must be at least 1"))
 	}
 	if err := validateActorJWTIssuer(*actorJWTIssuer); err != nil {
 		serverboot.Fatal(ctx, "Invalid --actor-jwt-issuer", err)
@@ -175,7 +172,10 @@ func main() {
 		if err := resources.ValidateSnapshotLocation(*snapshotLocation); err != nil {
 			serverboot.Fatal(ctx, "Invalid --snapshot-location", err)
 		}
-	} else if !preview.IsEnabled(preview.GatePerTemplateSnapshotLocation) {
+		if err := resources.ValidateGCSLocationLength(*snapshotLocation); err != nil {
+			slog.WarnContext(ctx, "--snapshot-location is too long for locally minted GCS tokens. Actors whose prefix doesn't fit each get a token from STS, which counts against the STS quota", slog.Any("err", err))
+		}
+	} else if !previewGates.IsEnabled(preview.GatePerTemplateSnapshotLocation) {
 		serverboot.Fatal(ctx, "Missing --snapshot-location", fmt.Errorf("required unless the %s preview gate is enabled", preview.GatePerTemplateSnapshotLocation))
 	}
 
@@ -202,6 +202,7 @@ func main() {
 	// The probes have their own server, so /metrics starts here and serves
 	// during the store connect and the schema migrations.
 	go serverboot.StartMetricsServer(ctx, *metricsListenAddr)
+	go pprofserver.Start(ctx, pprofCfg)
 
 	lp, err := serverboot.InitLogging(ctx, serverboot.LoggingOptions{
 		ServiceName: "ateapi",
@@ -257,10 +258,16 @@ func main() {
 		serverboot.Fatal(ctx, "Failed to create OpenFGA server", err)
 	}
 	defer fgaServer.Close()
+	if len(*egressGatewaySPIFFEIDs) == 0 {
+		slog.InfoContext(ctx, "No client holds the gateway role", slog.String("role", authz.RoleEgressGateway))
+	}
+	if len(*ingressRouterSPIFFEIDs) == 0 {
+		slog.InfoContext(ctx, "No client holds the gateway role", slog.String("role", authz.RoleIngressRouter))
+	}
 	authorizer, policyManager, err := authz.New(shutdownCtx, pool, fgaServer, *authzBootstrapOwners, authz.SystemPrincipals{
 		ControllerSPIFFEID:       *controllerSPIFFEID,
 		EgressGatewaySPIFFEIDs:   *egressGatewaySPIFFEIDs,
-		IngressRouterSPIFFEID:    *ingressRouterSPIFFEID,
+		IngressRouterSPIFFEIDs:   *ingressRouterSPIFFEIDs,
 		AteletSPIFFEID:           ateletSPIFFEID,
 		APIServerSidecarSPIFFEID: *apiServerSidecarSPIFFEID,
 	})
@@ -279,39 +286,8 @@ func main() {
 		serverboot.Fatal(ctx, "Failed to build server credentials", err)
 	}
 
-	workerCache := workercache.New(persistence, 5*time.Minute)
-	if err := workerCache.Start(ctx); err != nil {
-		serverboot.Fatal(ctx, "Failed to seed worker cache", err)
-	}
-
-	ateFactory := externalversions.NewSharedInformerFactory(ateClient, 0)
-	workerPoolLister := ateFactory.Ate().V1().WorkerPools().Lister()
-	csiDriverConfigLister := ateFactory.Ate().V1().CSIDriverConfigs().Lister()
-
-	ateletPodInformerFactory, ateletPodInformer := controlapi.AteletInformer(clientset, ateletNamespace)
-	scInformerFactory := informers.NewSharedInformerFactory(clientset, 0)
-	storageClassLister := scInformerFactory.Storage().V1().StorageClasses().Lister()
-
-	stopCh := make(chan struct{})
-	defer close(stopCh)
-	ateletPodInformerFactory.Start(stopCh)
-	ateFactory.Start(stopCh)
-	scInformerFactory.Start(stopCh)
-
-	ateletPodInformerFactory.WaitForCacheSync(stopCh)
-	ateFactory.WaitForCacheSync(stopCh)
-	scInformerFactory.WaitForCacheSync(stopCh)
-
-	if err := controlapi.RegisterWorkerCount(otel.Meter("ateapi"), workerCache.Workers, workerPoolLister.List); err != nil {
-		serverboot.Fatal(ctx, "Failed to register worker-count metric", err)
-	}
 	if err := controlapi.RegisterActorCrashes(otel.Meter("ateapi")); err != nil {
 		serverboot.Fatal(ctx, "Failed to register actor-crashes metric", err)
-	}
-
-	instruments, err := controlapi.NewInstruments(otel.Meter("ateapi"))
-	if err != nil {
-		serverboot.Fatal(ctx, "Failed to create metric instruments", err)
 	}
 
 	objectStorePluginConn, err := pluginsocket.Dial(*objectStorePluginSocket, pluginsocket.ReadyWait)
@@ -328,17 +304,10 @@ func main() {
 		serverboot.Fatal(ctx, "Object-store plugin is not serving", err)
 	}
 
-	volPlugins := make(map[string]volume.VolumePluginControlPlane)
-	dialerOpts := []controlapi.DialerOption{
-		controlapi.WithNodeGetter(func(ctx context.Context, nodeName string) error {
-			_, err := clientset.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
-			return err
-		}),
-	}
+	var ateletDialerOpts []controlapi.DialerOption
 	if *ateletInsecure {
-		dialerOpts = append(dialerOpts, controlapi.WithInsecureCredentials())
+		ateletDialerOpts = append(ateletDialerOpts, controlapi.WithInsecureCredentials())
 	}
-	ateletDialer := controlapi.NewAteletDialer(ateletPodInformer.GetIndexer(), ateletSPIFFEID, *ateletClientCredBundle, *podIdentityCACerts, dialerOpts...)
 
 	actorIDCAPool, err := localca.NewRefreshingPool(*actorIDCAPoolFile)
 	if err != nil {
@@ -350,69 +319,44 @@ func main() {
 		serverboot.Fatal(ctx, "while loading the Actor ID JWT authority pool", err)
 	}
 
-	controlSrv := controlapi.NewRPCService(
-		persistence,
-		workerCache,
-		csiDriverConfigLister,
-		storageClassLister,
-		ateletDialer,
-		instruments,
-		*defaultEgressGatewayAddress,
-		*actorWorkflowDeadline,
-		volPlugins,
-		objectstore.NewControlProviderClient(objectStorePluginConn),
-		*actorJWTIssuer,
-		actorIDJWTAuthorityPool,
-		*snapshotLocation,
-	)
-
-	// Drive stored ActorTemplates through the golden actor flow.
-	templateReconciler := controlapi.NewActorTemplateReconciler(persistence, controlSrv, *templateResyncInterval)
-	templateReconciler.Start(shutdownCtx)
-
-	// Crash the Actors lost when a Worker's worker restarts.
-	workerAssignmentReconciler := controlapi.NewWorkerAssignmentReconciler(persistence, workerCache)
-	workerAssignmentReconciler.Start(shutdownCtx)
+	cacheCtx, stopCaches := context.WithCancel(ctx)
+	defer stopCaches()
+	srv, err := server.New(cacheCtx, shutdownCtx, server.Config{
+		Store:                       persistence,
+		KubeClient:                  clientset,
+		SubstrateCRDClient:          ateClient,
+		AteletNamespace:             ateletNamespace,
+		AteletSPIFFEID:              ateletSPIFFEID,
+		AteletClientCredBundle:      *ateletClientCredBundle,
+		PodIdentityCACerts:          *podIdentityCACerts,
+		AteletDialerOptions:         ateletDialerOpts,
+		ServerCreds:                 serverCreds,
+		Authn:                       authCfg,
+		Authorizer:                  authorizer,
+		ObjectStorePlugin:           objectstore.NewControlProviderClient(objectStorePluginConn),
+		SnapshotLocation:            *snapshotLocation,
+		ActorJWTIssuer:              *actorJWTIssuer,
+		ActorJWTAuthorities:         actorIDJWTAuthorityPool,
+		ActorIDCAs:                  actorIDCAPool,
+		DefaultEgressGatewayAddress: *defaultEgressGatewayAddress,
+		ActorWorkflowDeadline:       *actorWorkflowDeadline,
+		TemplateResyncInterval:      *templateResyncInterval,
+		TemplateReconcilerWorkers:   *templateReconcilerWorkers,
+		IncludeErrorDebugInfo:       config.GetIncludeErrorDebugInfo(),
+		PreviewGates:                previewGates,
+		Meter:                       otel.Meter("ateapi"),
+	})
+	if err != nil {
+		serverboot.Fatal(ctx, "Failed to build the server", err)
+	}
+	srv.StartReconcilers(shutdownCtx)
+	mux := srv.GRPC
 
 	lisCfg := &net.ListenConfig{}
 	lis, err := lisCfg.Listen(ctx, "tcp", *listenAddr)
 	if err != nil {
 		serverboot.Fatal(ctx, "Failed to start listener", err)
 	}
-
-	if err := apiauthn.ValidateServerConfig(authCfg); err != nil {
-		serverboot.Fatal(ctx, "Invalid auth config", err)
-	}
-
-	unaryInterceptors := []grpc.UnaryServerInterceptor{
-		apiauthn.UnaryServerInterceptor(authCfg),
-		ateinterceptors.MaxDeadlineUnaryInterceptor(maxRPCDeadline),
-		ateinterceptors.ServerUnaryInterceptor,
-		authz.UnaryServerInterceptor(authorizer),
-		ateinterceptors.RejectUnknownFieldsUnaryInterceptor,
-		preview.UnaryServerInterceptor,
-	}
-
-	mux := grpc.NewServer(
-		grpc.Creds(serverCreds),
-		grpc.StatsHandler(otelgrpc.NewServerHandler()),
-		// Close connections after an hour to allow for any
-		// client that doesn't use Kubernetes endpoint resolvers
-		// to eventually reobtain backend IPs. https://github.com/grpc/grpc/issues/12295
-		grpc.KeepaliveParams(keepalive.ServerParameters{
-			MaxConnectionAge:      1 * time.Hour,
-			MaxConnectionAgeGrace: maxRPCDeadline + time.Minute,
-		}),
-		grpc.ChainUnaryInterceptor(unaryInterceptors...),
-		grpc.ChainStreamInterceptor(
-			apiauthn.StreamServerInterceptor(authCfg),
-			authz.StreamServerInterceptor(),
-			preview.StreamServerInterceptor,
-		),
-	)
-	reflection.Register(mux)
-	ateapi.RegisterControlServer(mux, controlSrv)
-	ateapi.RegisterWorkerServiceServer(mux, workerservice.New(persistence, controlSrv, ateletSPIFFEID, actorIDCAPool, *actorJWTIssuer, actorIDJWTAuthorityPool))
 
 	// Every RPC needs the store, so a replica that cannot reach it leaves the
 	// Service until it can. Liveness stays green: the pool reconnects on its own.

@@ -18,8 +18,9 @@ set -o errexit -o nounset -o pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 cd "${ROOT}"
 
-# Source the environment variables if configured
-if [[ -f .ate-dev-env.sh ]]; then
+# Source the environment variables if configured, like the hack/ scripts;
+# set NO_DEV_ENV to skip this and take every setting from the caller.
+if [[ -f .ate-dev-env.sh ]] && [[ -z "${NO_DEV_ENV:-}" ]]; then
   source .ate-dev-env.sh
 fi
 
@@ -130,15 +131,8 @@ resolve_otlp_endpoint() {
 # kubectl-ate runs once per poll while waiting for the golden snapshots;
 # build_kubectl_ate builds it once up front instead of paying the `go run`
 # toolchain startup on every call.
-KUBECTL_ATE_BIN=""
-
-build_kubectl_ate() {
-  local dir
-  dir="$(mktemp -d)"
-  trap 'rm -rf '"${dir}" EXIT
-  KUBECTL_ATE_BIN="${dir}/kubectl-ate"
-  go build -o "${KUBECTL_ATE_BIN}" ./cmd/kubectl-ate
-}
+# shellcheck source=benchmarking/lib/kubectl-ate.sh
+source "${ROOT}/benchmarking/lib/kubectl-ate.sh"
 
 run_kubectl_ate() {
   "${KUBECTL_ATE_BIN}" "$@"
@@ -239,6 +233,10 @@ wait_templates_ready() {
   for template in "${TEMPLATES[@]}"; do
     echo "Waiting for the benchmark-workloads/${template} golden snapshot..."
     wait_actortemplate_ready benchmark-workloads "${template}" "${WAIT_TIMEOUT_SECS}"
+    # Announce success explicitly: without this the last line of a completed
+    # deploy is identical to the last line of one that is still blocked, which
+    # makes a finished run indistinguishable from a hung one in a log.
+    echo "Golden snapshot ready for benchmark-workloads/${template}."
   done
 }
 
@@ -300,8 +298,6 @@ deploy() {
     echo "Error: --fake-atelet-env needs substrate installed with --fake-data-plane" >&2
     exit 1
   fi
-  ACTOR_CPU_MILLICORES="$(cpu_millicores "${ACTOR_CPU}")"
-  ACTOR_MEMORY_BYTES="$(memory_bytes "${ACTOR_MEMORY}")"
   echo "Deploying workloads (worker_count=${WORKER_COUNT}, actor_memory=${ACTOR_MEMORY}, actor_cpu=${ACTOR_CPU}, worker_memory=${WORKER_MEMORY:-unset}, storage_class=${STORAGE_CLASS_NAME:-none}, otlp_endpoint=${OTLP_ENDPOINT})..."
   substitute "${POOL_MANIFEST}" | hack/run-tool.sh ko apply -f -
   echo "Waiting for worker pool to be ready (timeout: ${WAIT_TIMEOUT_SECS}s)..."
@@ -490,6 +486,11 @@ for entry in "${FAKE_ATELET_ENV[@]}"; do
     exit 1
   fi
 done
+
+# substitute fills these into every manifest, the pool's included, so delete
+# needs them too.
+ACTOR_CPU_MILLICORES="$(cpu_millicores "${ACTOR_CPU}")"
+ACTOR_MEMORY_BYTES="$(memory_bytes "${ACTOR_MEMORY}")"
 
 if [[ "${action}" == "deploy" ]]; then
   build_kubectl_ate

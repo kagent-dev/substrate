@@ -85,6 +85,8 @@ spec:
         prometheus.io/port: "9090"
     spec:
       serviceAccountName: {{ include "substrate.fullname" (list "ate-api-server" .) }}
+      # Only ate-api-server calls the Kubernetes API, so only it mounts the token.
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 40
       {{- with include "substrate.imagePullSecrets" . }}{{- . | nindent 6 }}{{- end }}
       initContainers:
@@ -225,6 +227,9 @@ spec:
 {{- end }}
         - { name: api-config, mountPath: /run/apiconfig.ate.dev, readOnly: true }
         - { name: authentication-config, mountPath: /etc/ateapi/authentication, readOnly: true }
+        - name: kube-api-access
+          mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+          readOnly: true
         ports:
         - containerPort: 443
         - name: prometheus
@@ -299,6 +304,21 @@ spec:
                 matchLabels:
                   podcert.ate.dev/canarying: live
               path: trust-bundle.pem
+      - name: kube-api-access
+        projected:
+          sources:
+          - serviceAccountToken:
+              path: token
+          - configMap:
+              name: kube-root-ca.crt
+              items:
+              - key: ca.crt
+                path: ca.crt
+          - downwardAPI:
+              items:
+              - path: namespace
+                fieldRef:
+                  fieldPath: metadata.namespace
 {{- if .Values.postgres.clientCertificates.enabled }}
       - name: postgres
         projected:

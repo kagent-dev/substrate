@@ -116,8 +116,16 @@ volumeMounts:
 * `name`: Must match the declared `volumes[].name`.
 * `mountPath`: Unix path inside the container sandbox where the volume will be mounted.
 
-> [!NOTE]
-> All declared volumes in `volumes` must be mounted by at least one container.
+#### Non-root containers
+
+Containers run as their image's `USER`. When non-root containers mount an external volume, atelet gives the volume their primary group on every `Run` and `Restore`:
+
+* A driver that reports the CSI `VOLUME_MOUNT_GROUP` node capability gets the group as `volume_mount_group` and applies it itself.
+* For other drivers, atelet sets the volume's top directory to that group and, as Kubernetes `fsGroup` does, adds owner and group read, write and execute plus setgid. The others bits stay as the driver created them, so a `755` directory becomes `2775` and a `750` one becomes `2770`. Setgid makes new files and directories inherit the group. Only the top directory changes, and the owner stays as the driver created it. atelet does this as root on the node, so NFS exports must allow it (`no_root_squash`), which gVisor already needs to create files. This is best effort. If it fails, for example on a FUSE driver or a `root_squash` export, atelet logs a warning in its own log and mounts the volume as it is, and the storage admin must grant the containers access.
+
+Non-root containers of one actor that mount the same volume must share a primary group, for example with `USER 1000:500` in each image. Otherwise the resume fails with an error naming the volume, the containers and their groups, and the actor moves to `ACTOR_STATE_CRASHED`. Volumes that only root containers mount are left alone.
+
+New files get the process's umask, `022` by default, so other users in the group can't modify them. Images whose users must modify each other's files set `umask 002` in their entrypoint.
 
 ---
 
@@ -212,3 +220,22 @@ volumes:
       capacityBytes: 5368709120 # 5Gi
       storageClassName: csi-nfs-sc
 ```
+
+## 5. External Volume Records
+
+An `ExternalVolume` is an atespace-scoped record of a storage volume. Its
+`status.csi` names the volume the way the node plugin needs it: the CSI driver
+(`driverName`), the volume ID in the format the driver expects (`volumeId`),
+and the mount metadata passed to the node plugin (`volumeContext`). An
+atespace cannot be deleted while it holds one.
+
+The record is read-only: the server creates and deletes it. Reading one works
+with the `ExternalVolumes` preview gate off and needs no `--preview`:
+
+```bash
+kubectl ate get external-volumes -a ate-demo
+```
+
+Nothing creates an `ExternalVolume` yet. Every external volume an actor mounts
+is still provisioned for that actor from `volumes[].external.template`, as
+described above, and recorded on the actor.

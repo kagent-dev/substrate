@@ -140,6 +140,8 @@ spec:
         prometheus.io/port: "9090"
     spec:
       serviceAccountName: {{ include "substrate.fullname" (list "atelet" .) }}
+      # Only atelet calls the Kubernetes API, so only it mounts the token.
+      automountServiceAccountToken: false
       priorityClassName: system-cluster-critical
       {{- with .Values.atelet.nodeSelector }}
       nodeSelector:
@@ -311,6 +313,9 @@ spec:
 {{- end }}
           readOnly: true
 {{- end }}
+        - name: kube-api-access
+          mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+          readOnly: true
       volumes:
       - name: objectstore-plugin
         emptyDir: {}
@@ -370,4 +375,19 @@ spec:
                 matchLabels:
                   podcert.ate.dev/canarying: live
               path: trust-bundle.pem
+      - name: kube-api-access
+        projected:
+          sources:
+          - serviceAccountToken:
+              path: token
+          - configMap:
+              name: kube-root-ca.crt
+              items:
+              - key: ca.crt
+                path: ca.crt
+          - downwardAPI:
+              items:
+              - path: namespace
+                fieldRef:
+                  fieldPath: metadata.namespace
 {{- end }}
