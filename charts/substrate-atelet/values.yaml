@@ -68,6 +68,11 @@ atelet:
     limits:
       cpu: "2"
       memory: 1Gi
+  # Labels and annotations for the atelet ServiceAccount, e.g. a workload
+  # identity role for the object-store plugin.
+  serviceAccount:
+    annotations: {}
+    labels: {}
 
 # Object storage credentials/settings for the node object-store plugin.
 objectStorePlugin:

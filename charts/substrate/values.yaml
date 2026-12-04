@@ -143,8 +143,9 @@ ateApi:
     limits:
       cpu: "2"
       memory: 1Gi
-  # Labels and annotations for the ServiceAccount, e.g. for workload identity.
-  # Every component with a ServiceAccount takes the same block.
+  # Labels and annotations for the ServiceAccount. Every component with a
+  # ServiceAccount takes the same block. For object storage through workload
+  # identity, annotate both ateApi and atelet.
   serviceAccount:
     annotations: {}
     labels: {}

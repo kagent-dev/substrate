@@ -19,12 +19,6 @@ kind: ServiceAccount
 metadata:
   name: {{ include "substrate.fullname" (list "ate-client" .) }}
   namespace: {{ .Release.Namespace }}
-  labels:
-    apps: ate-client
-    {{- with .Values.ateClient.serviceAccount.labels }}
-    {{- toYaml . | nindent 4 }}
-    {{- end }}
-  {{- with .Values.ateClient.serviceAccount.annotations }}
-  annotations:
-    {{- toYaml . | nindent 4 }}
+  {{- with include "substrate.serviceAccountMetadata" (list "ateClient" (dict "apps" "ate-client") .) }}
+  {{- . | trim | nindent 2 }}
   {{- end }}
