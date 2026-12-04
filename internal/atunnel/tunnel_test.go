@@ -24,20 +24,28 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"flag"
 	"math/big"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/spf13/pflag"
+	"github.com/vishvananda/netlink"
 	"go.ate.dev/substrate/internal/egresspolicy"
 	"go.ate.dev/substrate/internal/proto/ateworkerpb"
 	"go.ate.dev/substrate/internal/resources"
+	"go.ate.dev/substrate/internal/roottest"
 	"go.ate.dev/substrate/internal/substratex509"
+	"golang.org/x/sys/unix"
 )
 
 func TestRegisterFlags(t *testing.T) {
@@ -229,6 +237,205 @@ func TestStart(t *testing.T) {
 	}
 }
 
+// The worker runs as root without CAP_NET_BIND_SERVICE, and CRI-O starts its
+// pod with the port floor at 1024 and /proc/sys read-only. Start lowers the
+// floor only for a listener below it, and only when the process cannot bind
+// there already. Each case runs in its own mount and network namespaces, so
+// the host's mounts and floor stay untouched.
+func TestStartPortFloor(t *testing.T) {
+	roottest.Require(t, "creates mount and network namespaces")
+	const helperEnv = "SUBSTRATE_TEST_ATUNNEL_PORT_FLOOR_HELPER"
+	for _, tc := range []struct {
+		name string
+		// drop lists the capabilities removed from the helper's bounding set.
+		drop []uintptr
+		test func(t *testing.T)
+	}{{
+		name: "without CAP_NET_BIND_SERVICE",
+		drop: []uintptr{unix.CAP_NET_BIND_SERVICE},
+		test: func(t *testing.T) {
+			if lis, err := net.Listen("tcp", ":443"); !errors.Is(err, unix.EACCES) {
+				if lis != nil {
+					lis.Close()
+				}
+				t.Fatalf("listening on 443 before Start: got %v, want EACCES", err)
+			}
+			cfg := testConfig(t)
+			cfg.ListenAddress = "127.0.0.1:8443"
+			cfg.ConnectListenAddress = "127.0.0.1:0"
+			startTunnel(t, cfg)
+			if got := portFloorValue(t); got != "1024" {
+				t.Errorf("floor after listening above it = %s, want 1024", got)
+			}
+			startTunnelOn443(t)
+			if got := portFloorValue(t); got != "0" {
+				t.Errorf("floor after listening on 443 = %s, want 0", got)
+			}
+			checkProcSysReadOnly(t)
+			checkServing443(t)
+		},
+	}, {
+		name: "without CAP_NET_BIND_SERVICE, CONNECT on 443",
+		drop: []uintptr{unix.CAP_NET_BIND_SERVICE},
+		test: func(t *testing.T) {
+			cfg := testConfig(t)
+			cfg.ListenAddress = "127.0.0.1:8443"
+			cfg.ConnectListenAddress = ":443"
+			startTunnel(t, cfg)
+			if got := portFloorValue(t); got != "0" {
+				t.Errorf("floor after listening on 443 = %s, want 0", got)
+			}
+			checkServing443(t)
+		},
+	}, {
+		name: "with CAP_NET_BIND_SERVICE",
+		test: func(t *testing.T) {
+			startTunnelOn443(t)
+			if got := portFloorValue(t); got != "1024" {
+				t.Errorf("floor after listening on 443 = %s, want 1024", got)
+			}
+			checkServing443(t)
+		},
+	}, {
+		name: "without CAP_SYS_ADMIN",
+		drop: []uintptr{unix.CAP_NET_BIND_SERVICE},
+		test: func(t *testing.T) {
+			// isolatePortFloor needs CAP_SYS_ADMIN, so it goes only now, and
+			// only from this thread, which Start runs on until it returns.
+			runtime.LockOSThread()
+			hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+			var caps [2]unix.CapUserData
+			if err := unix.Capget(&hdr, &caps[0]); err != nil {
+				t.Fatal(err)
+			}
+			caps[0].Effective &^= 1 << unix.CAP_SYS_ADMIN
+			caps[0].Permitted &^= 1 << unix.CAP_SYS_ADMIN
+			if err := unix.Capset(&hdr, &caps[0]); err != nil {
+				t.Fatal(err)
+			}
+			cfg := testConfig(t)
+			cfg.ListenAddress = ":443"
+			cfg.ConnectListenAddress = "127.0.0.1:0"
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			if _, err := Start(ctx, cfg, "http://169.254.17.2:80"); !errors.Is(err, unix.EPERM) {
+				t.Fatalf("Start without CAP_SYS_ADMIN: got %v, want EPERM", err)
+			}
+			if got := portFloorValue(t); got != "1024" {
+				t.Errorf("floor after a failed Start = %s, want 1024", got)
+			}
+			checkProcSysReadOnly(t)
+			if conn, err := net.DialTimeout("tcp", "127.0.0.1:443", 5*time.Second); !errors.Is(err, unix.ECONNREFUSED) {
+				if conn != nil {
+					conn.Close()
+				}
+				t.Errorf("dialing 443 after a failed Start: got %v, want ECONNREFUSED", err)
+			}
+		},
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			if os.Getenv(helperEnv) == tc.name {
+				isolatePortFloor(t)
+				tc.test(t)
+				return
+			}
+			binary, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := "^" + strings.ReplaceAll(regexp.QuoteMeta(t.Name()), "/", "$/^") + "$"
+			cmd := exec.Command(binary, "-test.run="+run, "-test.v")
+			cmd.Env = append(os.Environ(), helperEnv+"="+tc.name)
+			// A new network namespace starts with the floor at 1024.
+			cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: unix.CLONE_NEWNS | unix.CLONE_NEWNET}
+			var out []byte
+			errc := make(chan error, 1)
+			go func() {
+				// The helper inherits this thread's bounding set. The thread
+				// stays locked, so it exits with this goroutine.
+				runtime.LockOSThread()
+				for _, c := range tc.drop {
+					if err := unix.Prctl(unix.PR_CAPBSET_DROP, c, 0, 0, 0); err != nil {
+						errc <- err
+						return
+					}
+				}
+				var err error
+				out, err = cmd.CombinedOutput()
+				errc <- err
+			}()
+			if err := <-errc; err != nil {
+				t.Fatalf("isolated port floor test: %v\n%s", err, out)
+			}
+			if !strings.Contains(string(out), "--- PASS: "+t.Name()) {
+				t.Fatalf("isolated port floor test did not run:\n%s", out)
+			}
+		})
+	}
+}
+
+// isolatePortFloor makes /proc/sys read-only, as CRI-O mounts it, in the
+// helper's own mount namespace, and brings up its loopback.
+func isolatePortFloor(t *testing.T) {
+	t.Helper()
+	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mount("/proc/sys", "/proc/sys", "", unix.MS_BIND, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mount("none", "/proc/sys", "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_RDONLY, ""); err != nil {
+		t.Fatal(err)
+	}
+	lo, err := netlink.LinkByName("lo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := netlink.LinkSetUp(lo); err != nil {
+		t.Fatal(err)
+	}
+	if got := portFloorValue(t); got != "1024" {
+		t.Fatalf("floor in a new network namespace = %s, want 1024", got)
+	}
+}
+
+func startTunnelOn443(t *testing.T) {
+	t.Helper()
+	cfg := testConfig(t)
+	cfg.ListenAddress = ":443"
+	cfg.ConnectListenAddress = "127.0.0.1:0"
+	startTunnel(t, cfg)
+}
+
+func checkProcSysReadOnly(t *testing.T) {
+	t.Helper()
+	var st unix.Statfs_t
+	if err := unix.Statfs("/proc/sys", &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Flags&unix.ST_RDONLY == 0 {
+		t.Error("/proc/sys was left writable")
+	}
+}
+
+func checkServing443(t *testing.T) {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", "127.0.0.1:443", 5*time.Second)
+	if err != nil {
+		t.Fatalf("nothing is serving 443: %v", err)
+	}
+	conn.Close()
+}
+
+func portFloorValue(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile("/proc/sys/net/ipv4/ip_unprivileged_port_start")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(data))
+}
+
 func TestStartErrors(t *testing.T) {
 	inUse, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -273,6 +480,18 @@ func TestStartErrors(t *testing.T) {
 		"CONNECT address in use": {
 			edit:    func(_ *testing.T, cfg *Config) { cfg.ConnectListenAddress = inUse.Addr().String() },
 			wantErr: true,
+		},
+		"empty ingress address": {
+			edit: func(_ *testing.T, cfg *Config) {
+				cfg.ListenAddress = ""
+				cfg.ConnectListenAddress = "127.0.0.1:0"
+			},
+		},
+		"empty CONNECT address": {
+			edit: func(_ *testing.T, cfg *Config) {
+				cfg.ListenAddress = "127.0.0.1:0"
+				cfg.ConnectListenAddress = ""
+			},
 		},
 		"egress address without a port": {
 			edit:    func(_ *testing.T, cfg *Config) { cfg.EgressListenAddress = "0.0.0.0" },

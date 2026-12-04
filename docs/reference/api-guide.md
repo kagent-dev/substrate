@@ -74,6 +74,7 @@ permissions described in [Security](../security/security.md).
 | `SETGID` | Needed to start runsc's gofer | Needed by virtiofsd to drop supplementary groups |
 | `DAC_OVERRIDE` | Needed to mount the rootfs overlay | Same |
 | `NET_ADMIN` | Needed to set up actor networking | Same |
+| `NET_BIND_SERVICE` | Not granted; when `atunnel`'s port 443 is below `net.ipv4.ip_unprivileged_port_start`, the worker sets it to 0 in its own pod network namespace | Same |
 | `SYS_ADMIN` | Needed to set up the worker's mounts | Same |
 
 MicroVM workers retain virtiofsd's eight default child capabilities to preserve
