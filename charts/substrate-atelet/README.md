@@ -47,6 +47,12 @@ values file can configure both releases.
 `podLabels` defaults to `{}` and adds labels to the atelet pod template.
 It cannot set `app`, which is reserved for the DaemonSet selector.
 
+`atelet.serviceAccount.labels` and `atelet.serviceAccount.annotations` add
+metadata to the atelet ServiceAccount. With `objectStore.credentialsSecret`
+empty, the object-store plugin uses the pod's ambient credentials, so an
+annotation like `eks.amazonaws.com/role-arn` or `iam.gke.io/gcp-service-account`
+gives it access to the bucket.
+
 Object storage is set under `objectStore` instead of `rustfs` and
 `atelet.storageBackend`:
 

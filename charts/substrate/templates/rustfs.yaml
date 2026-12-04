@@ -20,6 +20,9 @@ kind: ServiceAccount
 metadata:
   name: {{ include "substrate.fullname" (list "rustfs" .) }}
   namespace: {{ .Release.Namespace }}
+  {{- with include "substrate.serviceAccountMetadata" (list "rustfs" dict .) }}
+  {{- . | trim | nindent 2 }}
+  {{- end }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

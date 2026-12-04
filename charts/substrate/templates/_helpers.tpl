@@ -248,6 +248,38 @@ workload, so a podLabels entry cannot replace it.
 {{- end -}}
 
 {{/*
+labels and annotations for a component ServiceAccount's metadata: the chart's
+own labels plus <component>.serviceAccount.labels, and
+<component>.serviceAccount.annotations. A user label cannot replace a chart
+label.
+
+Usage:
+  {{- with include "substrate.serviceAccountMetadata" (list "ateClient" (dict "apps" "ate-client") .) }}
+  {{- . | trim | nindent 2 }}
+  {{- end }}
+*/}}
+{{- define "substrate.serviceAccountMetadata" -}}
+{{- $component := index . 0 -}}
+{{- $chartLabels := index . 1 -}}
+{{- $ctx := index . 2 -}}
+{{- $sa := (index $ctx.Values $component).serviceAccount | default dict -}}
+{{- $userLabels := $sa.labels | default dict -}}
+{{- range $key, $_ := $chartLabels -}}
+{{- if hasKey $userLabels $key -}}
+{{- fail (printf "%s.serviceAccount.labels must not set %s: the chart sets it" $component $key) -}}
+{{- end -}}
+{{- end -}}
+{{- with merge (dict) $chartLabels $userLabels }}
+labels:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with $sa.annotations }}
+annotations:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end -}}
+
+{{/*
 imagePullPolicy: global.imagePullPolicy when set, IfNotPresent otherwise. One
 definition so the fallback cannot drift between pods.
 */}}
