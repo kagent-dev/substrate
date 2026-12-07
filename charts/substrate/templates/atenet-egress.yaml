@@ -75,7 +75,7 @@ data:
             policies:
               backendTLS:
                 {{- if .Values.atenetEgress.upstreamTrust.configMap.name }}
-                root: /run/egress-upstream-trust/ca-bundle.pem
+                root: /run/egress-upstream-ca/ca-bundle.pem
                 {{- else }}
                 root: /etc/ssl/certs/ca-certificates.crt
                 {{- end }}
@@ -184,7 +184,7 @@ spec:
         {{- if .Values.atenetEgress.upstreamTrust.configMap.name }}
         # A directory mount, not subPath, so the kubelet updates the file in place.
         - name: upstream-trust
-          mountPath: /run/egress-upstream-trust
+          mountPath: /run/egress-upstream-ca
           readOnly: true
         {{- end }}
       volumes:

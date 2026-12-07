@@ -28,7 +28,7 @@ tests:
   - documentIndex: 1
     notMatchRegex:
       path: data["config.yaml"]
-      pattern: egress-upstream-trust
+      pattern: egress-upstream-ca
   - documentIndex: 2
     notContains:
       path: spec.template.spec.volumes
@@ -49,7 +49,7 @@ tests:
   - documentIndex: 1
     matchRegex:
       path: data["config.yaml"]
-      pattern: "backendTLS:\\n\\s+root: /run/egress-upstream-trust/ca-bundle.pem\\n\\s+policies:\\n\\s+substrateEgress:"
+      pattern: "backendTLS:\\n\\s+root: /run/egress-upstream-ca/ca-bundle.pem\\n\\s+policies:\\n\\s+substrateEgress:"
   - documentIndex: 1
     notMatchRegex:
       path: data["config.yaml"]
@@ -74,7 +74,7 @@ tests:
       path: spec.template.spec.containers[0].volumeMounts
       content:
         name: upstream-trust
-        mountPath: /run/egress-upstream-trust
+        mountPath: /run/egress-upstream-ca
         readOnly: true
 
 - it: reads a custom ConfigMap key
