@@ -74,7 +74,11 @@ data:
           - dynamic: {}
             policies:
               backendTLS:
+                {{- if .Values.atenetEgress.upstreamTrust.configMap.name }}
+                root: /run/egress-upstream-trust/ca-bundle.pem
+                {{- else }}
                 root: /etc/ssl/certs/ca-certificates.crt
+                {{- end }}
           policies:
             substrateEgress:
               host: {{ include "substrate.fullname" (list "api" .) }}.{{ .Release.Namespace }}.svc:443
@@ -177,6 +181,12 @@ spec:
         - name: actor-id-ca-certs
           mountPath: /run/actor-id-ca-certs
           readOnly: true
+        {{- if .Values.atenetEgress.upstreamTrust.configMap.name }}
+        # A directory mount, not subPath, so the kubelet updates the file in place.
+        - name: upstream-trust
+          mountPath: /run/egress-upstream-trust
+          readOnly: true
+        {{- end }}
       volumes:
       - name: egress-mitm
         secret:
@@ -218,6 +228,16 @@ spec:
       - name: actor-id-ca-certs
         secret:
           secretName: actor-id-ca-certs
+      {{- with .Values.atenetEgress.upstreamTrust.configMap }}
+      {{- if .name }}
+      - name: upstream-trust
+        configMap:
+          name: {{ .name | quote }}
+          items:
+          - key: {{ required "atenetEgress.upstreamTrust.configMap.key is required" .key | quote }}
+            path: ca-bundle.pem
+      {{- end }}
+      {{- end }}
 ---
 apiVersion: v1
 kind: Service

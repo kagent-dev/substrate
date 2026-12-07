@@ -1,0 +1,102 @@
+# Copyright 2026 The Agent Substrate Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+suite: Egress gateway upstream trust
+templates:
+- atenet-egress.yaml
+release:
+  name: rel
+  namespace: ate-system
+tests:
+- it: trusts the image's public roots by default
+  asserts:
+  - documentIndex: 1
+    matchRegex:
+      path: data["config.yaml"]
+      pattern: "backendTLS:\\n\\s+root: /etc/ssl/certs/ca-certificates.crt\\n\\s+policies:\\n\\s+substrateEgress:"
+  - documentIndex: 1
+    notMatchRegex:
+      path: data["config.yaml"]
+      pattern: egress-upstream-trust
+  - documentIndex: 2
+    notContains:
+      path: spec.template.spec.volumes
+      content:
+        name: upstream-trust
+      any: true
+  - documentIndex: 2
+    notContains:
+      path: spec.template.spec.containers[0].volumeMounts
+      content:
+        name: upstream-trust
+      any: true
+
+- it: replaces the dynamic backend's roots with the ConfigMap bundle
+  set:
+    atenetEgress.upstreamTrust.configMap.name: trust-store-root-ext
+  asserts:
+  - documentIndex: 1
+    matchRegex:
+      path: data["config.yaml"]
+      pattern: "backendTLS:\\n\\s+root: /run/egress-upstream-trust/ca-bundle.pem\\n\\s+policies:\\n\\s+substrateEgress:"
+  - documentIndex: 1
+    notMatchRegex:
+      path: data["config.yaml"]
+      pattern: /etc/ssl/certs/ca-certificates.crt
+  # The internal hops keep their own roots.
+  - documentIndex: 1
+    matchRegex:
+      path: data["config.yaml"]
+      pattern: "root: /run/servicedns.podcert.ate.dev/trust-bundle.pem"
+  - documentIndex: 2
+    contains:
+      path: spec.template.spec.volumes
+      content:
+        name: upstream-trust
+        configMap:
+          name: trust-store-root-ext
+          items:
+          - key: ca.crt
+            path: ca-bundle.pem
+  - documentIndex: 2
+    contains:
+      path: spec.template.spec.containers[0].volumeMounts
+      content:
+        name: upstream-trust
+        mountPath: /run/egress-upstream-trust
+        readOnly: true
+
+- it: reads a custom ConfigMap key
+  set:
+    atenetEgress.upstreamTrust.configMap.name: org-ca
+    atenetEgress.upstreamTrust.configMap.key: bundle.pem
+  asserts:
+  - documentIndex: 2
+    contains:
+      path: spec.template.spec.volumes
+      content:
+        name: upstream-trust
+        configMap:
+          name: org-ca
+          items:
+          - key: bundle.pem
+            path: ca-bundle.pem
+
+- it: requires a key when a ConfigMap is set
+  set:
+    atenetEgress.upstreamTrust.configMap.name: org-ca
+    atenetEgress.upstreamTrust.configMap.key: ""
+  asserts:
+  - failedTemplate:
+      errorMessage: atenetEgress.upstreamTrust.configMap.key is required

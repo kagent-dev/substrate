@@ -206,6 +206,15 @@ atenetEgress:
   # - name: vault.example.com
   #   address: vault-provider.vault.svc:50051
   #   cacheTtl: 30s
+  # CA bundle the gateway trusts for the upstream of every https egress rule,
+  # from a ConfigMap in the release namespace. Set, it replaces the image's
+  # public roots: merge them into the bundle if actors also reach public hosts.
+  # The gateway reloads the bundle when the ConfigMap changes, without a
+  # restart. The pod does not start while the ConfigMap is missing.
+  upstreamTrust:
+    configMap:
+      name: ""
+      key: ca.crt
   agentgateway:
     logLevel: info
     resources:
