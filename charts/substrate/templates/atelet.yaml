@@ -29,6 +29,9 @@ kind: ServiceAccount
 metadata:
   name: {{ include "substrate.fullname" (list "atelet" .) }}
   namespace: {{ .Release.Namespace }}
+  {{- with include "substrate.serviceAccountMetadata" (list "atelet" dict .) }}
+  {{- . | trim | nindent 2 }}
+  {{- end }}
 {{- if .Values.atelet.imageCredentialProviderConfigYAML }}
 ---
 apiVersion: v1
