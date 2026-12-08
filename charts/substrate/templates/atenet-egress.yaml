@@ -74,7 +74,7 @@ data:
           - dynamic: {}
             policies:
               backendTLS:
-                {{- if .Values.atenetEgress.upstreamTrust.configMap.name }}
+                {{- if .Values.atenetEgress.upstreamCABundle.configMap }}
                 root: /run/egress-upstream-ca/ca-bundle.pem
                 {{- else }}
                 root: /etc/ssl/certs/ca-certificates.crt
@@ -181,9 +181,9 @@ spec:
         - name: actor-id-ca-certs
           mountPath: /run/actor-id-ca-certs
           readOnly: true
-        {{- if .Values.atenetEgress.upstreamTrust.configMap.name }}
+        {{- if .Values.atenetEgress.upstreamCABundle.configMap }}
         # A directory mount, not subPath, so the kubelet updates the file in place.
-        - name: upstream-trust
+        - name: egress-upstream-ca
           mountPath: /run/egress-upstream-ca
           readOnly: true
         {{- end }}
@@ -228,13 +228,13 @@ spec:
       - name: actor-id-ca-certs
         secret:
           secretName: actor-id-ca-certs
-      {{- with .Values.atenetEgress.upstreamTrust.configMap }}
-      {{- if .name }}
-      - name: upstream-trust
+      {{- with .Values.atenetEgress.upstreamCABundle }}
+      {{- if .configMap }}
+      - name: egress-upstream-ca
         configMap:
-          name: {{ .name | quote }}
+          name: {{ .configMap | quote }}
           items:
-          - key: {{ required "atenetEgress.upstreamTrust.configMap.key is required" .key | quote }}
+          - key: {{ required "atenetEgress.upstreamCABundle.key is required" .key | quote }}
             path: ca-bundle.pem
       {{- end }}
       {{- end }}

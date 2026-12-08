@@ -33,18 +33,18 @@ tests:
     notContains:
       path: spec.template.spec.volumes
       content:
-        name: upstream-trust
+        name: egress-upstream-ca
       any: true
   - documentIndex: 2
     notContains:
       path: spec.template.spec.containers[0].volumeMounts
       content:
-        name: upstream-trust
+        name: egress-upstream-ca
       any: true
 
 - it: replaces the dynamic backend's roots with the ConfigMap bundle
   set:
-    atenetEgress.upstreamTrust.configMap.name: trust-store-root-ext
+    atenetEgress.upstreamCABundle.configMap: trust-store-root-ext
   asserts:
   - documentIndex: 1
     matchRegex:
@@ -63,7 +63,7 @@ tests:
     contains:
       path: spec.template.spec.volumes
       content:
-        name: upstream-trust
+        name: egress-upstream-ca
         configMap:
           name: trust-store-root-ext
           items:
@@ -73,20 +73,20 @@ tests:
     contains:
       path: spec.template.spec.containers[0].volumeMounts
       content:
-        name: upstream-trust
+        name: egress-upstream-ca
         mountPath: /run/egress-upstream-ca
         readOnly: true
 
 - it: reads a custom ConfigMap key
   set:
-    atenetEgress.upstreamTrust.configMap.name: org-ca
-    atenetEgress.upstreamTrust.configMap.key: bundle.pem
+    atenetEgress.upstreamCABundle.configMap: org-ca
+    atenetEgress.upstreamCABundle.key: bundle.pem
   asserts:
   - documentIndex: 2
     contains:
       path: spec.template.spec.volumes
       content:
-        name: upstream-trust
+        name: egress-upstream-ca
         configMap:
           name: org-ca
           items:
@@ -95,8 +95,8 @@ tests:
 
 - it: requires a key when a ConfigMap is set
   set:
-    atenetEgress.upstreamTrust.configMap.name: org-ca
-    atenetEgress.upstreamTrust.configMap.key: ""
+    atenetEgress.upstreamCABundle.configMap: org-ca
+    atenetEgress.upstreamCABundle.key: ""
   asserts:
   - failedTemplate:
-      errorMessage: atenetEgress.upstreamTrust.configMap.key is required
+      errorMessage: atenetEgress.upstreamCABundle.key is required
