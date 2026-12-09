@@ -26,8 +26,15 @@ import re
 from typing import Any
 
 from util import build_and_push, parse_duration_seconds, run
+from workloads import install_all
 
 TEST_TYPE = "nighthawk-ingress"
+USES_SHARED_WORKLOADS = True
+
+
+def teardown_workloads() -> None:
+    pass
+
 
 # Defaults for the tests.yaml `nighthawk-ingress:` block; envoyCpu has no default —
 # it is the benchmark's independent variable. Documented in
@@ -176,6 +183,19 @@ def pre_test(test: dict[str, Any]) -> None:
             "--timeout=300s",
         ]
     )
+
+
+def check_workloads(test: dict[str, Any]) -> None:
+    """Always deploy_sh, so there is nothing to check."""
+
+
+def workloads(test: dict[str, Any]) -> None:
+    """Every nighthawk-ingress test uses deploy.sh's default workloads."""
+    install_all([("deploy_sh", test)])
+
+
+def uninstall_workloads(test: dict[str, Any]) -> None:
+    """The orchestrator runs deploy.sh --delete after every nighthawk-ingress test."""
 
 
 def job_subs(test: dict[str, Any]) -> dict[str, Any]:

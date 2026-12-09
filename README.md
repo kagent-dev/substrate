@@ -15,8 +15,6 @@
 [![govulncheck](https://github.com/agent-substrate/substrate/actions/workflows/govulncheck.yaml/badge.svg)](https://github.com/agent-substrate/substrate/actions/workflows/govulncheck.yaml)
 [![GitHub stars](https://img.shields.io/github/stars/agent-substrate/substrate?style=flat)](https://github.com/agent-substrate/substrate/stargazers)
 
-<a href="https://trendshift.io/repositories/34772"><img src="https://trendshift.io/api/badge/repositories/34772" alt="agent-substrate/substrate on Trendshift: #1 repository of the day" width="250" height="55"></a>
-
 [Quickstart](#quickstart-development) · [Security](docs/security/security.md) · [Architecture](docs/concepts/architecture.md) · [Contributing](CONTRIBUTING.md)
 
 <a href="https://ate.dev">
@@ -106,13 +104,14 @@ if you don't have access.
 - [#substrate-users](https://cloud-native.slack.com/archives/C0B6RCAJULW) to discuss using substrate.
 - [#substrate-dev](https://cloud-native.slack.com/archives/C0B6M3E2J3D) to discuss developing substrate.
 
-## Developing
+## Contributing
 
-Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on contributing to
-the project.  We welcome contributions of all kinds, but the project is VERY
-young.  Our immediate focus is on building out the core system and demos, so we
-may not be able to review or merge contributions that don't align with those
-goals in the near term.
+Before starting work or opening a pull request, read
+**[CONTRIBUTING.md](CONTRIBUTING.md)**. Every pull request (including drafts and
+small fixes) must link an issue with the
+[`ready-for-pr`](https://github.com/agent-substrate/substrate/issues?q=state%3Aopen%20label%3Aready-for-pr)
+label, indicating maintainer consensus on the direction. Pull requests without a
+linked `ready-for-pr` issue will be closed without review.
 
 ## Quickstart (Development)
 

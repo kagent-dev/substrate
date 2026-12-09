@@ -35,11 +35,18 @@ type AtenetDataplane interface {
 	IsRetryableParkingBudgetExhaustion(status int, body string) bool
 	ParkingBudgetStatus() int
 	IsEgressPolicyDenied(status int, body string) bool
+	// InjectsExchangedTokens reports whether the dataplane injects the
+	// credentials of token_exchange entries. One that does not denies the
+	// request with 403.
+	InjectsExchangedTokens() bool
 	PlatformMetricPrefixes([]string) []string
 	RouteDurationSeen(context.Context, string) (bool, error)
 	EgressCollectorTelemetrySeen(string) bool
 	ScrapeMetrics(context.Context) (string, error)
 	EgressConnectStats(before, after string) EgressConnectStats
+	// SupportsIngressCache reports whether the dataplane implements the
+	// IngressCache preview gate.
+	SupportsIngressCache() bool
 }
 
 // EgressConnectStats holds the delta of egress CONNECT connections and requests
@@ -86,7 +93,11 @@ func isEgressPolicyDenied(status int, body string) bool {
 		(status == http.StatusBadGateway && strings.Contains(body, "request failed"))
 }
 
+func (envoyAtenetDataplane) InjectsExchangedTokens() bool { return true }
+
 func (envoyAtenetDataplane) PlatformMetricPrefixes(prefixes []string) []string { return prefixes }
+
+func (envoyAtenetDataplane) SupportsIngressCache() bool { return true }
 
 func (envoyAtenetDataplane) RouteDurationSeen(_ context.Context, collectorScrape string) (bool, error) {
 	return len(MissingPlatformMetrics(collectorScrape, []string{"atenet_router_route_duration"})) == 0, nil
@@ -154,6 +165,8 @@ func (agentGatewayAtenetDataplane) IsEgressPolicyDenied(status int, body string)
 	return isEgressPolicyDenied(status, body)
 }
 
+func (agentGatewayAtenetDataplane) InjectsExchangedTokens() bool { return false }
+
 func (agentGatewayAtenetDataplane) PlatformMetricPrefixes(prefixes []string) []string {
 	filtered := make([]string, 0, len(prefixes))
 	for _, prefix := range prefixes {
@@ -184,6 +197,10 @@ func (agentGatewayAtenetDataplane) ScrapeMetrics(ctx context.Context) (string, e
 func (agentGatewayAtenetDataplane) EgressConnectStats(_, _ string) EgressConnectStats {
 	return EgressConnectStats{Connections: -1, Requests: -1}
 }
+
+// AgentGateway resolves every request through its own routing and has no
+// ingress-cache filter.
+func (agentGatewayAtenetDataplane) SupportsIngressCache() bool { return false }
 
 type agentGatewayParkingObserver struct{}
 

@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"go.ate.dev/substrate/api/ateapi/v1"
+	"go.ate.dev/substrate/internal/preview"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 )
 
@@ -184,9 +185,10 @@ func TestValidateCreateTagRequest(t *testing.T) {
 			wantError: field.ErrorList{field.Invalid(field.NewPath("tag", "scope"), nil, "").WithOrigin("minimum")},
 		},
 	}
+	gates := preview.NewForTest(t)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assertValidateErr(t, ValidateCreateTagRequest(ctx, tt.req), tt.wantError)
+			assertValidateErr(t, ValidateCreateTagRequest(ctx, gates, tt.req), tt.wantError)
 		})
 	}
 }
@@ -301,9 +303,10 @@ func TestValidateUpdateTagRequest(t *testing.T) {
 			wantError: nil,
 		},
 	}
+	gates := preview.NewForTest(t)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assertValidateErr(t, ValidateUpdateTagRequest(ctx, tt.req), tt.wantError)
+			assertValidateErr(t, ValidateUpdateTagRequest(ctx, gates, tt.req), tt.wantError)
 		})
 	}
 }
@@ -325,8 +328,28 @@ func TestValidateTagUpdateResult(t *testing.T) {
 		}
 		return tag
 	}
+	withSnapshot := func(state ateapi.SnapshotStorageState) func(*ateapi.Tag) {
+		return func(tag *ateapi.Tag) {
+			tag.Status = &ateapi.TagStatus{
+				ActorTemplateUid: "01234567-89ab-cdef-0123-456789abcdef",
+				Snapshot: &ateapi.Snapshot{
+					Uuid:       "8c1f5a2e-3b7d-4e9a-a6c0-2d4f8b1e7a35",
+					Generation: 1,
+					Owner:      ateapi.SnapshotOwner_SNAPSHOT_OWNER_TAG,
+					Fidelity:   ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY,
+					DurableSnapshot: &ateapi.SnapshotStorage{
+						State:  state,
+						Object: &ateapi.ObjectSnapshot{SnapshotUri: "gs://bucket/atespaces/ns1/tags/tag1"},
+					},
+				},
+			}
+		}
+	}
+	pending := withSnapshot(ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_PENDING)
+	completed := withSnapshot(ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED)
 	tests := []struct {
 		name      string
+		oldVal    *ateapi.Tag // nil means storedTag()
 		newVal    *ateapi.Tag
 		wantError field.ErrorList
 	}{
@@ -403,10 +426,81 @@ func TestValidateTagUpdateResult(t *testing.T) {
 			newVal:    storedTag(func(tag *ateapi.Tag) { tag.Metadata = nil }),
 			wantError: field.ErrorList{field.Required(tagPath.Child("metadata"), "")},
 		},
+		{
+			name: "tag.status.snapshot recorded",
+			oldVal: storedTag(func(tag *ateapi.Tag) {
+				tag.Status = &ateapi.TagStatus{ActorTemplateUid: "01234567-89ab-cdef-0123-456789abcdef"}
+			}),
+			newVal: storedTag(pending),
+		},
+		{
+			name:   "tag.status.snapshot completed",
+			oldVal: storedTag(pending),
+			newVal: storedTag(completed),
+		},
+		{
+			name:   "tag.status.snapshot moved back to pending",
+			oldVal: storedTag(completed),
+			newVal: storedTag(pending),
+			wantError: field.ErrorList{
+				field.Forbidden(tagPath.Child("status", "snapshot"), ""),
+			},
+		},
+		{
+			name:   "tag.status.snapshot repointed while completing",
+			oldVal: storedTag(pending),
+			newVal: storedTag(completed, func(tag *ateapi.Tag) {
+				tag.Status.Snapshot.DurableSnapshot.Object.SnapshotUri = "gs://bucket/elsewhere"
+			}),
+			wantError: field.ErrorList{
+				field.Forbidden(tagPath.Child("status", "snapshot"), ""),
+			},
+		},
+		{
+			name:   "tag.status.snapshot repointed",
+			oldVal: storedTag(completed),
+			newVal: storedTag(completed, func(tag *ateapi.Tag) {
+				tag.Status.Snapshot.DurableSnapshot.Object.SnapshotUri = "gs://bucket/elsewhere"
+			}),
+			wantError: field.ErrorList{
+				field.Forbidden(tagPath.Child("status", "snapshot"), ""),
+			},
+		},
+		{
+			name:   "tag.status.snapshot cleared",
+			oldVal: storedTag(completed),
+			newVal: storedTag(completed, func(tag *ateapi.Tag) { tag.Status.Snapshot = nil }),
+			wantError: field.ErrorList{
+				field.Invalid(tagPath.Child("status", "snapshot"), nil, "").WithOrigin("update"),
+			},
+		},
+		{
+			name:   "tag.status cleared",
+			oldVal: storedTag(completed),
+			newVal: storedTag(),
+			wantError: field.ErrorList{
+				field.Invalid(tagPath.Child("status"), nil, "").WithOrigin("update"),
+			},
+		},
+		{
+			name:   "tag.status.actor_template_uid changed",
+			oldVal: storedTag(completed),
+			newVal: storedTag(completed, func(tag *ateapi.Tag) {
+				tag.Status.ActorTemplateUid = "fedcba98-7654-3210-fedc-ba9876543210"
+			}),
+			wantError: field.ErrorList{
+				field.Invalid(tagPath.Child("status", "actor_template_uid"), nil, "").WithOrigin("immutable"),
+			},
+		},
 	}
+	gates := preview.NewForTest(t)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assertValidateErr(t, ValidateTagUpdate(ctx, tagPath, tt.newVal, storedTag()), tt.wantError)
+			oldVal := tt.oldVal
+			if oldVal == nil {
+				oldVal = storedTag()
+			}
+			assertValidateErr(t, ValidateTagUpdate(ctx, gates, tagPath, tt.newVal, oldVal), tt.wantError)
 		})
 	}
 }
@@ -456,9 +550,10 @@ func TestValidateListTagsRequest(t *testing.T) {
 			wantError: field.ErrorList{field.TooLongCharacters(field.NewPath("options", "page_token"), "", 256).WithOrigin("maxLength")},
 		},
 	}
+	gates := preview.NewForTest(t)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assertValidateErr(t, ValidateListTagsRequest(ctx, tt.req), tt.wantError)
+			assertValidateErr(t, ValidateListTagsRequest(ctx, gates, tt.req), tt.wantError)
 		})
 	}
 }
@@ -501,9 +596,10 @@ func TestValidateGetTagRequest(t *testing.T) {
 			wantError: field.ErrorList{field.Invalid(field.NewPath("tag", "name"), nil, "").WithOrigin("format=k8s-short-name")},
 		},
 	}
+	gates := preview.NewForTest(t)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assertValidateErr(t, ValidateGetTagRequest(ctx, tt.req), tt.wantError)
+			assertValidateErr(t, ValidateGetTagRequest(ctx, gates, tt.req), tt.wantError)
 		})
 	}
 }
@@ -546,9 +642,10 @@ func TestValidateDeleteTagRequest(t *testing.T) {
 			wantError: field.ErrorList{field.Invalid(field.NewPath("tag", "name"), nil, "").WithOrigin("format=k8s-short-name")},
 		},
 	}
+	gates := preview.NewForTest(t)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assertValidateErr(t, ValidateDeleteTagRequest(ctx, tt.req), tt.wantError)
+			assertValidateErr(t, ValidateDeleteTagRequest(ctx, gates, tt.req), tt.wantError)
 		})
 	}
 }

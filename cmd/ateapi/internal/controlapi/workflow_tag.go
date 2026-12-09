@@ -126,7 +126,7 @@ func (w *ActorWorkflow) TagActorSnapshot(ctx context.Context, tag *ateapi.Tag) (
 // Note that this destroys the external snapshot: an Actor created from the tag
 // and never suspended is still borrowing it and becomes unrecoverable. Do not
 // delete a tag while clones of it exist.
-func (w *ActorWorkflow) DeleteTag(ctx context.Context, tagRef resources.TagRef, precondition store.DeletePreconditions) (*ateapi.Tag, error) {
+func (w *ActorWorkflow) DeleteTag(ctx context.Context, tagRef resources.TagRef, precondition store.Precondition) (*ateapi.Tag, error) {
 	ctx = preview.ContextWithOptIn(ctx)
 	// Serializes against a create of the same tag, whose copy would otherwise
 	// keep writing into the prefix this is collecting.
@@ -149,7 +149,7 @@ func (w *ActorWorkflow) DeleteTag(ctx context.Context, tagRef resources.TagRef, 
 // ensureTagMarkedForDeletion sets the tag's delete_time, checking precondition,
 // and returns the stored copy. Skips when a previous attempt already marked the
 // tag.
-func (w *ActorWorkflow) ensureTagMarkedForDeletion(ctx context.Context, tagRef resources.TagRef, precondition store.DeletePreconditions) (_ *ateapi.Tag, err error) {
+func (w *ActorWorkflow) ensureTagMarkedForDeletion(ctx context.Context, tagRef resources.TagRef, precondition store.Precondition) (_ *ateapi.Tag, err error) {
 	ctx, done := stepSpan(ctx, "MarkTagForDeletion")
 	defer func() { err = done(err) }()
 
@@ -167,13 +167,13 @@ func (w *ActorWorkflow) ensureTagMarkedForDeletion(ctx context.Context, tagRef r
 	}
 	if err != nil {
 		if errors.Is(err, store.ErrUIDConflict) {
-			return nil, apierror.Aborted("Tag %s does not have uid %s", tagRef, precondition.UID)
+			return nil, apierror.Aborted("Tag %s does not have uid %s", tagRef, precondition.UID).WithCause(err)
 		}
 		if errors.Is(err, store.ErrVersionConflict) {
-			return nil, apierror.Aborted("concurrent update conflict, please retry")
+			return nil, apierror.Aborted("concurrent update conflict, please retry").WithCause(err)
 		}
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, apierror.NotFound("Tag %s not found", tagRef)
+			return nil, apierror.NotFound("Tag %s not found", tagRef).WithCause(err)
 		}
 		return nil, fmt.Errorf("while marking tag %s for deletion: %w", tagRef, err)
 	}
@@ -215,17 +215,17 @@ func (w *ActorWorkflow) finalizeTagDeleted(ctx context.Context, tag *ateapi.Tag)
 	defer func() { err = done(err) }()
 
 	tagRef := resources.TagRefFromTag(tag)
-	precondition := store.DeletePreconditions{UID: tag.GetMetadata().GetUid()}
+	precondition := store.Precondition{UID: tag.GetMetadata().GetUid()}
 	tag, err = w.store.DeleteTag(ctx, tagRef, precondition)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, apierror.NotFound("Tag %s not found", tagRef)
+			return nil, apierror.NotFound("Tag %s not found", tagRef).WithCause(err)
 		}
 		if errors.Is(err, store.ErrUIDConflict) {
-			return nil, apierror.Aborted("Tag %s does not have uid %s", tagRef, precondition.UID)
+			return nil, apierror.Aborted("Tag %s does not have uid %s", tagRef, precondition.UID).WithCause(err)
 		}
 		if errors.Is(err, store.ErrVersionConflict) {
-			return nil, apierror.Aborted("concurrent update conflict, please retry")
+			return nil, apierror.Aborted("concurrent update conflict, please retry").WithCause(err)
 		}
 		return nil, fmt.Errorf("while deleting tag %s: %w", tagRef, err)
 	}
@@ -348,7 +348,7 @@ func (w *ActorWorkflow) ensureTagSourceSnapshotDurable(ctx context.Context, acto
 	applied := proto.CloneOf(actor.GetStatus())
 	// The request was valid, so a state that conflicts with the record is
 	// atelet breaking its contract.
-	if err := applyAteletResponseState(ctx, applied, resp.GetState()); err != nil {
+	if err := applyAteletResponseState(ctx, w.gates, actorRef, applied, resp.GetState()); err != nil {
 		return nil, apierror.Internal("atelet on node %q reported a state for Actor %s that conflicts with its record: %w", snap.GetLocality(), actorRef, err)
 	}
 	stored, err := w.store.UpdateActor(ctx, actorRef, store.PreconditionFrom(actor), func(toUpdate *ateapi.Actor) error {
@@ -358,7 +358,7 @@ func (w *ActorWorkflow) ensureTagSourceSnapshotDurable(ctx context.Context, acto
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrVersionConflict) {
-			return nil, apierror.Aborted("concurrent update conflict, please retry")
+			return nil, apierror.Aborted("concurrent update conflict, please retry").WithCause(err)
 		}
 		return nil, fmt.Errorf("while recording the upload of Actor %s's latest snapshot: %w", actorRef, err)
 	}
@@ -434,9 +434,9 @@ func (w *ActorWorkflow) ensureTagReserved(ctx context.Context, tagRef resources.
 	case err == nil:
 		return stored, nil
 	case errors.Is(err, store.ErrFailedPrecondition):
-		return nil, apierror.FailedPrecondition("Atespace %s not found", tagRef.Atespace)
+		return nil, apierror.FailedPrecondition("Atespace %s not found", tagRef.Atespace).WithCause(err)
 	case errors.Is(err, store.ErrAlreadyExists):
-		return nil, apierror.AlreadyExists("Tag %s already exists; delete it and create it again to retry", tagRef)
+		return nil, apierror.AlreadyExists("Tag %s already exists; delete it and create it again to retry", tagRef).WithCause(err)
 	}
 	return nil, fmt.Errorf("while reserving tag %s: %w", tagRef, err)
 }
@@ -468,16 +468,17 @@ func (w *ActorWorkflow) ensureTagSnapshotRecorded(ctx context.Context, tag *atea
 		ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_PENDING,
 	)
 	pending.SandboxRuntime = proto.CloneOf(snapshot.GetSandboxRuntime())
+	pending.Capabilities = proto.CloneOf(snapshot.GetCapabilities())
 	stored, err := w.store.UpdateTag(ctx, tagRef, store.PreconditionFrom(tag), func(toUpdate *ateapi.Tag) error {
 		toUpdate.Status.Snapshot = pending
 		return nil
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrVersionConflict) {
-			return nil, resources.SnapshotURI{}, apierror.Aborted("concurrent update conflict, please retry")
+			return nil, resources.SnapshotURI{}, apierror.Aborted("concurrent update conflict, please retry").WithCause(err)
 		}
 		if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrUIDConflict) {
-			return nil, resources.SnapshotURI{}, apierror.Aborted("Tag %s was deleted while it was being created, please retry", tagRef)
+			return nil, resources.SnapshotURI{}, apierror.Aborted("Tag %s was deleted while it was being created, please retry", tagRef).WithCause(err)
 		}
 		return nil, resources.SnapshotURI{}, fmt.Errorf("while recording the snapshot of tag %s: %w", tagRef, err)
 	}
@@ -526,16 +527,17 @@ func (w *ActorWorkflow) ensureTagFinalized(ctx context.Context, tag *ateapi.Tag,
 		ateapi.SnapshotStorageState_SNAPSHOT_STORAGE_STATE_COMPLETED,
 	)
 	finalSnapshot.SandboxRuntime = proto.CloneOf(snapshot.GetSandboxRuntime())
+	finalSnapshot.Capabilities = proto.CloneOf(snapshot.GetCapabilities())
 	stored, err := w.store.UpdateTag(ctx, tagRef, store.PreconditionFrom(tag), func(toUpdate *ateapi.Tag) error {
 		toUpdate.Status.Snapshot = finalSnapshot
 		return nil
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrVersionConflict) {
-			return nil, apierror.Aborted("concurrent update conflict, please retry")
+			return nil, apierror.Aborted("concurrent update conflict, please retry").WithCause(err)
 		}
 		if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrUIDConflict) {
-			return nil, apierror.Aborted("Tag %s was deleted while it was being created, please retry", tagRef)
+			return nil, apierror.Aborted("Tag %s was deleted while it was being created, please retry", tagRef).WithCause(err)
 		}
 		return nil, fmt.Errorf("while finalizing tag %s: %w", tagRef, err)
 	}

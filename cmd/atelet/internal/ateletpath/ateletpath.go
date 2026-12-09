@@ -23,6 +23,9 @@ import (
 	"go.ate.dev/substrate/internal/proto/ateworkerpb"
 )
 
+// AteletBasePath is the owner-only host directory that only atelet mounts.
+const AteletBasePath = "/var/lib/atelet"
+
 var (
 	// ImageCacheDir is the node-local OCI image layer cache (see
 	// internal/imagecache). It lives under BasePath so the cached layer
@@ -44,9 +47,10 @@ var (
 
 	// SandboxAssetScratchDir holds short-lived destination directories for
 	// asset fetches that have no actor and no worker directory to link into:
-	// the assets the worker sandbox syncer stages when checking a version.
-	// Wiped at startup. Under BasePath so the links the cache serves into it
-	// are on the cache's mount.
+	// the assets the worker sandbox syncer stages when checking a restorable
+	// version, and the runsc it probes for CPU features. Wiped at startup.
+	// Under BasePath so the links the cache serves into it are on the
+	// cache's mount.
 	SandboxAssetScratchDir = filepath.Join(nodepath.BasePath, "sandbox-asset-scratch")
 
 	// SandboxRuntimeIndexFile holds every sandbox runtime a worker on this
@@ -60,7 +64,11 @@ var (
 	// CacheBootIDFile records the boot ID of the boot that last wrote atelet's
 	// caches. atelet clears them at startup when the node has rebooted since
 	// (see clearCachesAfterReboot in package main).
-	CacheBootIDFile = filepath.Join(nodepath.BasePath, "cache-boot-id")
+	CacheBootIDFile = filepath.Join(AteletBasePath, "cache-boot-id")
+
+	// LegacyCacheBootIDFile is where earlier releases keep the cache boot ID.
+	// atelet keeps it current for a rollback.
+	LegacyCacheBootIDFile = filepath.Join(nodepath.BasePath, "cache-boot-id")
 
 	// SnapshotCacheDir is the node-local cache of shared snapshot files, the
 	// snapshots many actors are created from (see
@@ -109,9 +117,23 @@ func ActorSandboxAssetsFile(actorUID string) string {
 func ActorSnapshotStateFile(actorUID string) string {
 	return filepath.Join(
 		ActorPath(actorUID),
-		"snapshot-state.json",
+		snapshotStateFileName,
 	)
 }
+
+// NextSnapshotStateFile is where the next release keeps the actor's snapshot
+// state file: directly under ActorSnapshotPath. The file moves there over two
+// releases (see docs/reference/version-skew-policy.md). atelet moves a file it
+// finds here back to ActorSnapshotStateFile at startup, so a rollback from the
+// next release keeps the actor's snapshots.
+func NextSnapshotStateFile(actorUID string) string {
+	return filepath.Join(
+		ActorSnapshotPath(actorUID),
+		snapshotStateFileName,
+	)
+}
+
+const snapshotStateFileName = "snapshot-state.json"
 
 // SandboxAssetsDir holds the actor's sandbox runtime assets, one entry per
 // asset name, each a hard link (or a directory of hard links, for a gVisor

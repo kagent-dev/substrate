@@ -47,6 +47,12 @@ const workerPodLabel = "ate.dev/worker-pool"
 // as members of that pool.
 const workerPoolIndex = "worker-pool"
 
+// reconcileTimeout bounds one reconcile, and one attempt of the startup
+// ListWorkers scan, so a call to ate-api-server that hangs fails instead of
+// holding one of the syncer's goroutines. It leaves room for DeleteWorker,
+// which can wait 30s on atelet.
+const reconcileTimeout = time.Minute
+
 // workerKey identifies the pod incarnation a queued event concerns. namespace
 // and name locate the pod in the informer, which is indexed by namespace/name
 // rather than by UID.
@@ -101,6 +107,7 @@ type WorkerPoolSyncer struct {
 	apps               appsv1client.AppsV1Interface
 	workerInformer     cache.SharedIndexInformer
 	workerPoolInformer cache.SharedIndexInformer
+	watchNamespace     string
 	queue              workqueue.TypedRateLimitingInterface[workerKey]
 	workerCount        int
 
@@ -114,13 +121,16 @@ type WorkerPoolSyncer struct {
 // NewWorkerPoolSyncer creates a new WorkerPoolSyncer. pods is used to delete
 // worker pods that have reached a terminal phase or outlived their pool, and
 // apps to tell the latter from pods the garbage collector is still removing.
-func NewWorkerPoolSyncer(client ateapi.ControlClient, pods corev1client.PodsGetter, apps appsv1client.AppsV1Interface, workerInformer, workerPoolInformer cache.SharedIndexInformer, workerCount int) *WorkerPoolSyncer {
+// watchNamespace must match the informers' namespace; empty watches all
+// namespaces.
+func NewWorkerPoolSyncer(client ateapi.ControlClient, pods corev1client.PodsGetter, apps appsv1client.AppsV1Interface, workerInformer, workerPoolInformer cache.SharedIndexInformer, watchNamespace string, workerCount int) *WorkerPoolSyncer {
 	return &WorkerPoolSyncer{
 		client:             client,
 		pods:               pods,
 		apps:               apps,
 		workerInformer:     workerInformer,
 		workerPoolInformer: workerPoolInformer,
+		watchNamespace:     watchNamespace,
 		queue:              workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[workerKey]()),
 		workerCount:        workerCount,
 		listBackoff:        defaultListBackoff,
@@ -234,7 +244,9 @@ func (s *WorkerPoolSyncer) processNextWorkItem(ctx context.Context) bool {
 	}
 	defer s.queue.Done(key)
 
-	if err := s.reconcile(ctx, key); err != nil {
+	reconcileCtx, cancel := context.WithTimeout(ctx, reconcileTimeout)
+	defer cancel()
+	if err := s.reconcile(reconcileCtx, key); err != nil {
 		// The syncer builds its requests from pod and pool state, so a request
 		// the API rejects as invalid would be resent verbatim on every retry.
 		// INVALID_ARGUMENT is therefore terminal: the key is dropped and a
@@ -258,6 +270,15 @@ func (s *WorkerPoolSyncer) processNextWorkItem(ctx context.Context) bool {
 // reconcile converges the registry record for key with the current pod state in
 // the informer cache. Returning an error requeues the key with backoff.
 func (s *WorkerPoolSyncer) reconcile(ctx context.Context, key workerKey) error {
+	// The pod informer only delivers keys in the watched namespace and the
+	// startup scan filters its keys the same way, so a key outside it means
+	// one of those invariants broke. Error, and drop the key: silence would
+	// hide the regression, and requeueing would retry it forever.
+	if s.watchNamespace != "" && key.namespace != s.watchNamespace {
+		slog.ErrorContext(ctx, "Syncer: reconcile key outside watch namespace; this should not happen",
+			append(key.logAttrs(), slog.String("watch-namespace", s.watchNamespace))...)
+		return nil
+	}
 	obj, exists, err := s.workerInformer.GetIndexer().GetByKey(key.namespace + "/" + key.name)
 	if err != nil {
 		return err
@@ -549,7 +570,8 @@ const (
 )
 
 // enqueueRegisteredWorkers enqueues a key for every worker record in the
-// registry. Records whose pods are live and unchanged reconcile to a no-op;
+// watched namespace, or all namespaces when unset. Records whose pods are live
+// and unchanged reconcile to a no-op;
 // orphaned records (pod gone, or its name reused by a new pod UID) get cleaned
 // up.
 //
@@ -560,6 +582,12 @@ const (
 // enqueued as they are read, so the whole worker set is never held in memory at
 // once and a late failure does not re-scan the pages already enqueued.
 func (s *WorkerPoolSyncer) enqueueRegisteredWorkers(ctx context.Context) {
+	var skipped int
+	defer func() {
+		if skipped > 0 {
+			slog.WarnContext(ctx, "Syncer: skipped registered workers outside the watched namespace; drain these workers before narrowing the watch scope", "count", skipped, "watch-namespace", s.watchNamespace)
+		}
+	}()
 	var pageToken string
 	for {
 		page, err := s.listWorkersPageWithRetry(ctx, pageToken)
@@ -571,6 +599,11 @@ func (s *WorkerPoolSyncer) enqueueRegisteredWorkers(ctx context.Context) {
 			return
 		}
 		for _, w := range page.GetWorkers() {
+			// Workers outside our Pod cache are not evidence of deleted Pods.
+			if s.watchNamespace != "" && w.GetWorkerNamespace() != s.watchNamespace {
+				skipped++
+				continue
+			}
 			// The key is a pod identity, so it is rebuilt from the recorded pod
 			// fields rather than from the Worker's name.
 			s.queue.Add(workerKey{
@@ -584,6 +617,13 @@ func (s *WorkerPoolSyncer) enqueueRegisteredWorkers(ctx context.Context) {
 		}
 		pageToken = page.GetNextPageToken()
 	}
+}
+
+// listWorkersPage reads one page of workers, bounded by reconcileTimeout.
+func (s *WorkerPoolSyncer) listWorkersPage(ctx context.Context, pageToken string) (*ateapi.ListWorkersResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, reconcileTimeout)
+	defer cancel()
+	return s.client.ListWorkers(ctx, &ateapi.ListWorkersRequest{Options: &ateapi.ListOptions{PageSize: 1000, PageToken: pageToken}})
 }
 
 // listWorkersPageWithRetry reads one page of workers, retrying the call with
@@ -605,7 +645,7 @@ func (s *WorkerPoolSyncer) listWorkersPageWithRetry(ctx context.Context, pageTok
 		Cap:   s.listCap,
 	}
 	for {
-		page, err := s.client.ListWorkers(ctx, &ateapi.ListWorkersRequest{Options: &ateapi.ListOptions{PageSize: 1000, PageToken: pageToken}})
+		page, err := s.listWorkersPage(ctx, pageToken)
 		if err == nil {
 			return page, nil
 		}

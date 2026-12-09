@@ -21,8 +21,14 @@ permissions:
   contents: read
 jobs:
   e2e-test:
+    name: e2e-test (${{ matrix.sandbox }})
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    # Each sandbox class gets its own kind node, as in pr-workflow.
+    strategy:
+      fail-fast: false
+      matrix:
+        sandbox: [gvisor, microvm]
     env:
       VERSION: helm-e2e
       E2E_ATENET_DATAPLANE: agentgateway
@@ -30,6 +36,9 @@ jobs:
       # Retain external-volume coverage after the preview gate is introduced.
       ATE_PREVIEW: ALL
       ARTIFACTS: ${{ github.workspace }}/_artifacts
+      # Empty selects gVisor; see internal/e2e/sandbox.go.
+      E2E_SANDBOX_CLASS: ${{ matrix.sandbox == 'microvm' && 'microvm' || '' }}
+      DEMO_SUFFIX: ${{ matrix.sandbox == 'microvm' && '-microvm' || '' }}
     steps:
     - name: Checkout
       uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -90,44 +99,22 @@ jobs:
         sudo modprobe nfsd || true
     - name: Install CSI NFS driver
       run: go run ./cmd/ate-setup --kind setup csi nfs
-    - name: Deploy microVM counter demo
-      run: go run ./cmd/ate-setup --kind deploy demo counter-microvm
-    - name: Deploy gVisor counter demo
-      run: go run ./cmd/ate-setup --kind deploy demo counter
-    - name: Deploy egress demos
+    - name: Deploy demos (${{ matrix.sandbox }})
       run: |
-        go run ./cmd/ate-setup --kind deploy demo egress
-        go run ./cmd/ate-setup --kind deploy demo egress-microvm
+        go run ./cmd/ate-setup --kind deploy demo "counter${DEMO_SUFFIX}"
+        go run ./cmd/ate-setup --kind deploy demo "egress${DEMO_SUFFIX}"
     - name: Trust local E2E TLS origins
       run: hack/setup-e2e-egress-tls-kind.sh
+    - name: Run E2E tests (${{ matrix.sandbox }})
+      env:
+        E2E_PARALLELISM: 8
+        E2E_JUNIT_FILE: ${{ github.workspace }}/_artifacts/helm-${{ matrix.sandbox }}.xml
+      run: hack/run-e2e-kind.sh -v -skip '^TestActorEgressCredentialInjection$' -args --no-color --preview="${ATE_PREVIEW}"
     # The egress credential suite reapplies the provider policy from the
-    # manifests when it ends, which drops the grants the credentials suite
-    # checks. Run it after both runtimes' main lanes.
-    - name: Focus the node on gVisor
-      run: hack/e2e-focus-sandbox-class.sh gvisor
-    - name: Run E2E tests (gVisor)
+    # manifests when it ends, which drops the grants the credentials suite checks.
+    - name: Run E2E tests (egress credential injection, ${{ matrix.sandbox }})
       env:
-        E2E_PARALLELISM: 8
-        E2E_JUNIT_FILE: ${{ github.workspace }}/_artifacts/helm-gvisor.xml
-      run: hack/run-e2e-kind.sh -v -skip '^TestActorEgressCredentialInjection$' -args --no-color --preview="${ATE_PREVIEW}"
-    - name: Focus the node on micro-VM
-      run: hack/e2e-focus-sandbox-class.sh microvm
-    - name: Run E2E tests (micro-VM)
-      env:
-        E2E_SANDBOX_CLASS: microvm
-        E2E_PARALLELISM: 8
-        E2E_JUNIT_FILE: ${{ github.workspace }}/_artifacts/helm-microvm.xml
-      run: hack/run-e2e-kind.sh -v -skip '^TestActorEgressCredentialInjection$' -args --no-color --preview="${ATE_PREVIEW}"
-    - name: Run E2E tests (egress credential injection, micro-VM)
-      env:
-        E2E_SANDBOX_CLASS: microvm
-        E2E_JUNIT_FILE: ${{ github.workspace }}/_artifacts/helm-egress-credentials-microvm.xml
-      run: hack/run-e2e-kind.sh ./internal/e2e/suites/egresscredinject -v -args --no-color --preview="${ATE_PREVIEW}"
-    - name: Focus the node on gVisor
-      run: hack/e2e-focus-sandbox-class.sh gvisor
-    - name: Run E2E tests (egress credential injection, gVisor)
-      env:
-        E2E_JUNIT_FILE: ${{ github.workspace }}/_artifacts/helm-egress-credentials.xml
+        E2E_JUNIT_FILE: ${{ github.workspace }}/_artifacts/helm-egress-credentials-${{ matrix.sandbox }}.xml
       run: hack/run-e2e-kind.sh ./internal/e2e/suites/egresscredinject -v -args --no-color --preview="${ATE_PREVIEW}"
     - name: Require every lane to have run tests
       if: always()
@@ -137,7 +124,7 @@ jobs:
       if: always()
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
-        name: test-results-helm-e2e
+        name: test-results-helm-e2e-${{ matrix.sandbox }}
         path: ${{ env.ARTIFACTS }}
         if-no-files-found: error
     - name: Dump diagnostics on failure

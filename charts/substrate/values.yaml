@@ -25,6 +25,7 @@ createNamespace: false
 
 # Preview gates for the API server, controller (including its workers), and atelet.
 # ExternalVolumes is required for external volume APIs and mounts.
+# ActorIPv6 adds IPv6 to actor networks; required on IPv6-only clusters.
 preview: []
 
 postgres:

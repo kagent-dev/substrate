@@ -17,8 +17,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -73,6 +73,16 @@ func (r *runsc) buildArgs(command, containerName string, extraArgs ...string) []
 		args = append(args, containerName)
 	}
 	return args
+}
+
+// command returns a command object that executes runsc with args.
+func (r *runsc) command(ctx context.Context, args []string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, r.path, args...)
+	env := slices.DeleteFunc(os.Environ(), func(e string) bool {
+		return strings.HasPrefix(e, "GOMAXPROCS=")
+	})
+	cmd.Env = append(env, "GOMAXPROCS=2")
+	return cmd
 }
 
 // durableVolumeNames returns the sorted, deduplicated durable-dir volume names
@@ -143,7 +153,7 @@ func (r *runsc) cmdCreate(ctx context.Context, out io.Writer, containerName stri
 		return fmt.Errorf("while writing the OCI spec for %q: %w", containerName, err)
 	}
 
-	cmd := exec.CommandContext(ctx, r.path, r.createArgs(containerName, additionalArgs)...)
+	cmd := r.command(ctx, r.createArgs(containerName, additionalArgs))
 	cmd.Stdout = out
 	cmd.Stderr = out
 
@@ -158,7 +168,7 @@ func (r *runsc) cmdCreate(ctx context.Context, out io.Writer, containerName stri
 func (r *runsc) cmdStart(ctx context.Context, out io.Writer, containerName string) error {
 	slog.InfoContext(ctx, "About to run runsc start", slog.String("container", containerName))
 
-	cmd := exec.CommandContext(ctx, r.path, r.buildArgs("start", containerName)...)
+	cmd := r.command(ctx, r.buildArgs("start", containerName))
 	cmd.Stdout = out
 	cmd.Stderr = out
 
@@ -184,7 +194,7 @@ func (r *runsc) checkpointArgs(containerName, checkpointPath string, fsCheckpoin
 func (r *runsc) cmdCheckpoint(ctx context.Context, containerName, checkpointPath string, fsCheckpointPaths []string) error {
 	slog.InfoContext(ctx, "About to run runsc checkpoint", slog.String("container", containerName))
 
-	cmd := exec.CommandContext(ctx, r.path, r.checkpointArgs(containerName, checkpointPath, fsCheckpointPaths)...)
+	cmd := r.command(ctx, r.checkpointArgs(containerName, checkpointPath, fsCheckpointPaths))
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	err := cmd.Run()
@@ -209,7 +219,7 @@ func (r *runsc) fsCheckpointArgs(containerName, checkpointPath string, fsCheckpo
 func (r *runsc) cmdFsCheckpoint(ctx context.Context, containerName, checkpointPath string, fsCheckpointPaths []string) error {
 	slog.InfoContext(ctx, "About to run runsc fscheckpoint", slog.String("container", containerName))
 
-	cmd := exec.CommandContext(ctx, r.path, r.fsCheckpointArgs(containerName, checkpointPath, fsCheckpointPaths)...)
+	cmd := r.command(ctx, r.fsCheckpointArgs(containerName, checkpointPath, fsCheckpointPaths))
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	err := cmd.Run()
@@ -239,7 +249,7 @@ func (r *runsc) cmdRestore(ctx context.Context, out io.Writer, containerName, ch
 		return fmt.Errorf("while writing the OCI spec for %q: %w", containerName, err)
 	}
 
-	cmd := exec.CommandContext(ctx, r.path, r.restoreArgs(containerName, checkpointPath)...)
+	cmd := r.command(ctx, r.restoreArgs(containerName, checkpointPath))
 	cmd.Stdout = out
 	cmd.Stderr = out
 	if err := cmd.Run(); err != nil {
@@ -248,12 +258,10 @@ func (r *runsc) cmdRestore(ctx context.Context, out io.Writer, containerName, ch
 	return nil
 }
 
-func (r *runsc) cmdDelete(ctx context.Context, containerName string) error {
-	cmd := exec.CommandContext(
-		ctx,
-		r.path,
-		r.buildArgs("delete", containerName)...,
-	)
+// cmdDelete deletes the containers in the given order with one runsc
+// execution. runsc stops at the first container it fails to delete.
+func (r *runsc) cmdDelete(ctx context.Context, containerNames ...string) error {
+	cmd := r.command(ctx, r.buildArgs("delete", "", containerNames...))
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	err := cmd.Run()
@@ -263,42 +271,12 @@ func (r *runsc) cmdDelete(ctx context.Context, containerName string) error {
 	return nil
 }
 
-func (r *runsc) cmdState(ctx context.Context, containerName string) error {
-	cmd := exec.CommandContext(
-		ctx,
-		r.path,
-		r.buildArgs("state", containerName)...,
-	)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("while running `runsc state`: %w", err)
-	}
-	return nil
-}
-
-// cmdList returns the container IDs runsc has a record of.
-func (r *runsc) cmdList(ctx context.Context) ([]string, error) {
-	cmd := exec.CommandContext(
-		ctx,
-		r.path,
-		r.buildArgs("list", "")...,
-	)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("while running `runsc list`: %w", err)
-	}
-	return strings.Fields(out.String()), nil
-}
-
 // cmdKill sends signal to the given container's process(es) inside the gVisor
 // sandbox. Used during graceful shutdown to propagate SIGTERM to the actor.
 func (r *runsc) cmdKill(ctx context.Context, containerName, signal string) error {
 	slog.InfoContext(ctx, "About to run runsc kill", slog.String("container", containerName), slog.String("signal", signal))
 
-	cmd := exec.CommandContext(ctx, r.path, r.buildArgs("kill", "", containerName, signal)...)
+	cmd := r.command(ctx, r.buildArgs("kill", "", containerName, signal))
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -310,7 +288,7 @@ func (r *runsc) cmdKill(ctx context.Context, containerName, signal string) error
 // runWait runs `runsc wait [extraArgs...] <container>` and blocks until the
 // waited-on condition completes.
 func (r *runsc) runWait(ctx context.Context, containerName string, extraArgs ...string) error {
-	cmd := exec.CommandContext(ctx, r.path, r.buildArgs("wait", containerName, extraArgs...)...)
+	cmd := r.command(ctx, r.buildArgs("wait", containerName, extraArgs...))
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -324,6 +302,46 @@ func (r *runsc) runWait(ctx context.Context, containerName string, extraArgs ...
 func (r *runsc) cmdWait(ctx context.Context, containerName string) error {
 	slog.InfoContext(ctx, "About to run runsc wait", slog.String("container", containerName))
 	return r.runWait(ctx, containerName)
+}
+
+// cmdState returns the container's status, as `runsc state` prints it:
+// running while the first process lives, stopped after it exits or when the
+// sandbox is gone.
+func (r *runsc) cmdState(ctx context.Context, containerName string) (string, error) {
+	cmd := r.command(ctx, r.buildArgs("state", containerName))
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("while running `runsc state`: %w", err)
+	}
+	var state struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(out, &state); err != nil {
+		return "", fmt.Errorf("while parsing `runsc state` output: %w", err)
+	}
+	return state.Status, nil
+}
+
+// cmdExitCode returns the exit code `runsc wait` prints for the container. It
+// blocks while the container runs.
+func (r *runsc) cmdExitCode(ctx context.Context, containerName string) (int32, error) {
+	cmd := r.command(ctx, r.buildArgs("wait", containerName))
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return 0, fmt.Errorf("while running `runsc wait`: %w", err)
+	}
+	var result struct {
+		ExitStatus *int32 `json:"exitStatus"`
+	}
+	if err := json.Unmarshal(out, &result); err != nil {
+		return 0, fmt.Errorf("while parsing `runsc wait` output: %w", err)
+	}
+	if result.ExitStatus == nil {
+		return 0, fmt.Errorf("`runsc wait` printed no exit status: %q", out)
+	}
+	return *result.ExitStatus, nil
 }
 
 // cmdWaitRestore blocks until background page loading from `runsc restore -background` completes.
