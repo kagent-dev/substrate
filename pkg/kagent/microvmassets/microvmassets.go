@@ -44,8 +44,8 @@ import (
 // in manifests/ate-install/sandboxconfig-microvm.yaml.tmpl, and stay in step
 // with cmd/ate-setup/internal/steps/microvm.go.
 const (
-	KataVersion            = "4.3.1"
-	CloudHypervisorVersion = "v53.0"
+	KataVersion            = "4.4.0"
+	CloudHypervisorVersion = "v53.1"
 	releaseBaseURL         = "https://github.com"
 
 	// Prefix is where assets live in the bucket: Prefix/<arch>/<sha256>.
@@ -54,9 +54,8 @@ const (
 	stampFile = ".asset-versions"
 	maxBytes  = 8 << 30
 
-	kataSharePrefix      = "opt/kata/share/kata-containers/"
 	kataKernelSymlink    = "opt/kata/share/kata-containers/vmlinux.container"
-	kataRootfsSymlink    = "opt/kata/share/kata-containers/kata-containers.img"
+	kataRootfsImage      = "opt/kata/share/kata-containers/kata-containers-substrate.img"
 	kataLibexecVirtiofsd = "opt/kata/libexec/virtiofsd"
 )
 
@@ -172,9 +171,15 @@ func assemble(ctx context.Context, dir, arch, stamp string, digests map[string]s
 	}
 	defer func() { _ = os.RemoveAll(work) }()
 
-	kataURL := fmt.Sprintf("%s/kata-containers/kata-containers/releases/download/%s/kata-static-%s-%s.tar.zst", releaseBaseURL, KataVersion, KataVersion, arch)
+	kataURL := func(archive string) string {
+		return fmt.Sprintf("%s/kata-containers/kata-containers/releases/download/%s/%s-%s-%s.tar.zst", releaseBaseURL, KataVersion, archive, KataVersion, arch)
+	}
 	progress(fmt.Sprintf("downloading Kata %s for %s", KataVersion, arch))
-	if err := extractKata(ctx, kataURL, work, dir); err != nil {
+	// kata-static-substrate has the guest kernel and image; kata-static has virtiofsd.
+	if err := extractKata(ctx, kataURL("kata-static-substrate"), work, dir, guestFiles); err != nil {
+		return err
+	}
+	if err := extractKata(ctx, kataURL("kata-static"), work, dir, hostFiles); err != nil {
 		return err
 	}
 	chURL := fmt.Sprintf("%s/cloud-hypervisor/cloud-hypervisor/releases/download/%s/%s", releaseBaseURL, CloudHypervisorVersion, chAsset)
@@ -214,28 +219,42 @@ func get(ctx context.Context, url string) (io.ReadCloser, error) {
 	return resp.Body, nil
 }
 
-// extractKata pulls the guest kernel, rootfs image and virtiofsd out of the
-// Kata static release into dir.
-func extractKata(ctx context.Context, url, work, dir string) error {
+type kataFile struct {
+	archivePath, name string
+	mode              fs.FileMode
+}
+
+var (
+	guestFiles = []kataFile{
+		{kataKernelSymlink, "vmlinux", 0o644},
+		// ateworker-microvm attaches rootfs.img over virtio-pmem with DAX, which
+		// kata-containers-substrate.img is built for.
+		{kataRootfsImage, "rootfs.img", 0o644},
+	}
+	hostFiles = []kataFile{{kataLibexecVirtiofsd, "virtiofsd", 0o755}}
+)
+
+// extractKata pulls items out of a Kata release archive into dir.
+func extractKata(ctx context.Context, url, work, dir string, items []kataFile) error {
 	body, err := get(ctx, url)
 	if err != nil {
 		return err
 	}
 	defer body.Close()
-	links, err := untarZst(ctx, body, work)
+	// Keep each item's directory, where its symlink targets live.
+	keep := func(name string) bool {
+		for _, item := range items {
+			if strings.HasPrefix(name, path.Dir(item.archivePath)+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	links, err := untarZst(ctx, body, work, keep)
 	if err != nil {
 		return fmt.Errorf("while extracting %s: %w", url, err)
 	}
-	for _, item := range []struct {
-		archivePath, name string
-		mode              fs.FileMode
-	}{
-		{kataKernelSymlink, "vmlinux", 0o644},
-		// ateworker-microvm attaches rootfs.img over virtio-pmem with DAX, which
-		// kata-containers.img is built for.
-		{kataRootfsSymlink, "rootfs.img", 0o644},
-		{kataLibexecVirtiofsd, "virtiofsd", 0o755},
-	} {
+	for _, item := range items {
 		resolved := item.archivePath
 		for range 8 {
 			target, ok := links[resolved]
@@ -258,9 +277,9 @@ func extractKata(ctx context.Context, url, work, dir string) error {
 	return nil
 }
 
-// untarZst writes the regular files under the Kata share directory, and
-// virtiofsd, into work. It returns the archive's symlinks, cleaned.
-func untarZst(ctx context.Context, r io.Reader, work string) (map[string]string, error) {
+// untarZst writes the regular files keep accepts into work. It returns the
+// archive's symlinks, cleaned.
+func untarZst(ctx context.Context, r io.Reader, work string, keep func(string) bool) (map[string]string, error) {
 	zr, err := zstd.NewReader(bufio.NewReader(r))
 	if err != nil {
 		return nil, err
@@ -281,7 +300,7 @@ func untarZst(ctx context.Context, r io.Reader, work string) (map[string]string,
 			return nil, err
 		}
 		name := strings.TrimPrefix(path.Clean(strings.TrimPrefix(hdr.Name, "./")), "/")
-		if !strings.HasPrefix(name, kataSharePrefix) && name != kataLibexecVirtiofsd {
+		if !keep(name) {
 			continue
 		}
 		if !filepath.IsLocal(filepath.FromSlash(name)) {
