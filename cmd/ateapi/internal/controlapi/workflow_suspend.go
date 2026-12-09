@@ -74,14 +74,14 @@ func (m suspendMode) uploadMode() ateletpb.UploadMode {
 // is returned as it is, whatever the mode. Idempotent: a re-entered workflow
 // fast-forwards past the steps a previous attempt completed, deriving
 // progress from the persisted actor alone.
-func (w *ActorWorkflow) SuspendActor(ctx context.Context, actorRef resources.ActorRef, mode suspendMode) (_ *ateapi.Actor, err error) {
+// Fails with ABORTED if the actor does not match precondition.
+func (w *ActorWorkflow) SuspendActor(ctx context.Context, actorRef resources.ActorRef, precondition store.Precondition, mode suspendMode) (_ *ateapi.Actor, err error) {
 	ctx = preview.ContextWithOptIn(ctx)
 	start := time.Now()
 	var actor *ateapi.Actor
 	var actorTemplate *ateapi.ActorTemplate
 	var wireFidelity string
-	// ateletState is the state atelet returned from Checkpoint, which
-	// finalize applies.
+	// ateletState is what atelet returned from Checkpoint, which finalize applies.
 	var ateletState *ateletpb.ActorSnapshotState
 	// Set just before finalize; nil until then, so earlier exits label
 	// themselves from the record they hold.
@@ -101,7 +101,9 @@ func (w *ActorWorkflow) SuspendActor(ctx context.Context, actorRef resources.Act
 	}
 	defer lease.Close()
 
-	actor, actorTemplate, err = w.loadActorForSuspend(leaseCtx, actorRef)
+	// The load checks precondition before the SUSPENDED shortcut, which would
+	// otherwise report success for a different actor under the same name.
+	actor, actorTemplate, err = w.loadActorForSuspend(leaseCtx, actorRef, precondition)
 	if err != nil {
 		return nil, err
 	}
@@ -137,13 +139,17 @@ func (w *ActorWorkflow) SuspendActor(ctx context.Context, actorRef resources.Act
 	return actor, nil
 }
 
-// loadActorForSuspend fetches the current actor record and its template.
-func (w *ActorWorkflow) loadActorForSuspend(ctx context.Context, actorRef resources.ActorRef) (_ *ateapi.Actor, _ *ateapi.ActorTemplate, err error) {
+// loadActorForSuspend fetches the current actor record, checks it against
+// precondition, and fetches its template.
+func (w *ActorWorkflow) loadActorForSuspend(ctx context.Context, actorRef resources.ActorRef, precondition store.Precondition) (_ *ateapi.Actor, _ *ateapi.ActorTemplate, err error) {
 	ctx, done := stepSpan(ctx, "LoadActorForSuspend")
 	defer func() { err = done(err) }()
 
 	actor, err := w.store.GetActor(ctx, actorRef)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := checkActorPreconditions(actorRef, precondition, actor); err != nil {
 		return nil, nil, err
 	}
 	actorTemplate, err := resolveActorTemplate(ctx, w.store, actor)
@@ -201,10 +207,7 @@ func (w *ActorWorkflow) ensureMarkedSuspending(ctx context.Context, actorRef res
 		return nil
 	})
 	if err != nil {
-		if errors.Is(err, store.ErrVersionConflict) {
-			return nil, apierror.Aborted("concurrent update conflict, please retry")
-		}
-		return nil, err
+		return nil, actorWriteError(actorRef, actor.GetMetadata().GetUid(), err)
 	}
 	logActorStateChanged(ctx, storedActor, ateattr.OperationSuspend)
 	return storedActor, nil
@@ -230,7 +233,11 @@ func (w *ActorWorkflow) ensureAteletSuspended(ctx context.Context, actorRef reso
 	}
 	client := ateletpb.NewAteletClient(ateletConn)
 
-	workloadSpec, err := workloadSpecFromActorTemplate(actorTemplate, actor, nil)
+	volumes, err := resolveActorVolumes(ctx, w.store, actor)
+	if err != nil {
+		return "", nil, err
+	}
+	workloadSpec, err := workloadSpecFromActorTemplate(actorTemplate, volumes, nil)
 	if err != nil {
 		return "", nil, err
 	}
@@ -302,7 +309,11 @@ func (w *ActorWorkflow) ensureVolumesDetached(ctx context.Context, actor *ateapi
 	// disabling the gate while in use would be an orphaned volume
 	// attachment, we are NOT checking the ExternalVolumes gate in the
 	// delete/suspend path.
-	return detachActorVolumes(ctx, w.pluginRegistry, actor, actorTemplate, op)
+	volumes, err := resolveActorVolumes(ctx, w.store, actor)
+	if err != nil {
+		return err
+	}
+	return detachActorVolumes(ctx, w.pluginRegistry, actor, volumes, actorTemplate, op)
 }
 
 // ensureSuspendedFinalized releases the actor's worker (only when it is still
@@ -363,14 +374,19 @@ func (w *ActorWorkflow) ensureSuspendedFinalized(ctx context.Context, actorRef r
 		return nil, crashActorAndFail(ctx, w.store, actorRef, ateattr.OperationSuspend, crashMessageDurableSnapshotMissing)
 	}
 
-	// A state that conflicts with the record crashes the actor. Atelet has
-	// already destroyed the workload, so a retried Checkpoint can't succeed.
+	// A state that conflicts with the record, or carries invalid capabilities,
+	// crashes the actor. Atelet has already destroyed the workload, so a
+	// retried Checkpoint can't succeed.
 	applied := proto.CloneOf(latestActor.GetStatus())
-	if err := applyAteletResponseState(ctx, applied, ateletState); err != nil {
-		slog.WarnContext(ctx, "Snapshot state atelet returned conflicts with the record",
+	if err := applyAteletResponseState(ctx, w.gates, actorRef, applied, ateletState); err != nil {
+		slog.WarnContext(ctx, "Cannot apply the snapshot state atelet returned",
 			slog.Any("actor", actorRef),
 			slog.Any("err", err))
-		return nil, crashActorAndFail(ctx, w.store, actorRef, ateattr.OperationSuspend, crashMessageSnapshotStateConflict)
+		msg := crashMessageSnapshotStateConflict
+		if errors.Is(err, errSnapshotCapabilitiesInvalid) {
+			msg = crashMessageSnapshotCapabilitiesInvalid
+		}
+		return nil, crashActorAndFail(ctx, w.store, actorRef, ateattr.OperationSuspend, msg)
 	}
 
 	// 1. Free the worker and finalize the actor in one write: record its new
@@ -401,7 +417,7 @@ func (w *ActorWorkflow) ensureSuspendedFinalized(ctx context.Context, actorRef r
 	})
 	dUpdateActor = time.Since(t)
 	if err != nil {
-		return nil, actorWriteError(actorRef, err)
+		return nil, actorWriteError(actorRef, latestActor.GetMetadata().GetUid(), err)
 	}
 	if w.workerCache != nil && released != nil {
 		w.workerCache.Observe(released)

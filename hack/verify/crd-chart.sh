@@ -28,6 +28,8 @@ trap 'rm -rf "${TMP_DIR}"' EXIT
 mkdir -p "${TMP_DIR}/generated" "${TMP_DIR}/chart"
 cp "${GENERATED_DIR}/"ate.dev_*.yaml "${TMP_DIR}/generated/"
 cp "${CHART_TEMPLATES_DIR}/"ate.dev_*.yaml "${TMP_DIR}/chart/"
+# Upstream dropped CSIDriverConfig; keep it until v1.2 so 1.0 rollbacks keep their objects.
+rm -f "${TMP_DIR}/chart/ate.dev_csidriverconfigs.yaml"
 
 # The generated CRDs start with a leading document separator after the
 # boilerplate header. In chart templates that separator renders as a

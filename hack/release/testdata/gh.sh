@@ -27,7 +27,8 @@ case "$*" in
     esac
     ;;
   "api repos/"*"/git/ref/tags/"*) ;;
-  "api repos/"*"/tags "*) echo v1.0.0 ;;
-  "api repos/"*"/releases/generate-notes "*) echo 'Generated notes.' ;;
+  # draft-release.sh pipes raw API JSON to jq.
+  "api repos/"*"/tags "*) echo '[{"name":"v1.0.0"}]' ;;
+  "api repos/"*"/releases/generate-notes "*) echo '{"body":"Generated notes."}' ;;
   *) echo "unexpected gh arguments: $*" >&2; exit 2 ;;
 esac

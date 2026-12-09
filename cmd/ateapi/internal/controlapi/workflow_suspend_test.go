@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"go.ate.dev/substrate/api/ateapi/v1"
@@ -36,6 +37,47 @@ import (
 	"google.golang.org/protobuf/testing/protocmp"
 	"k8s.io/client-go/tools/cache"
 )
+
+// TestSuspendActor_LifecycleOpNamesWorkerPool checks a successful suspend labels
+// its lifecycle-op datapoint with the pool, which finalize clears from the actor.
+func TestSuspendActor_LifecycleOpNamesWorkerPool(t *testing.T) {
+	for _, mode := range suspendModes {
+		t.Run(mode.name, func(t *testing.T) {
+			ctx := context.Background()
+			persistence := newTestPersistence(t)
+			seedSuspendTemplate(t, ctx, persistence, &ateapi.SnapshotConfig{PreferredFidelity: ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY})
+			w, _ := newWireCaptureWorkflow(t, persistence)
+			inst, reader := newTestInstruments(t)
+			w.instruments = inst
+			actorRef := resources.ActorRef{Atespace: "team-a", Name: "actor-1"}
+			actor := storetest.MustCreateActor(t, ctx, persistence, &ateapi.Actor{
+				Metadata:      &ateapi.ResourceMetadata{Atespace: actorRef.Atespace, Name: actorRef.Name},
+				ActorTemplate: suspendTestTemplateRef(),
+				Status: &ateapi.ActorStatus{
+					State:            ateapi.ActorState_ACTOR_STATE_RUNNING,
+					AssignedNode:     wireTestAssignment().GetNodeName(),
+					WorkerAssignment: wireTestAssignment(),
+				},
+			})
+			seedWireWorker(t, ctx, persistence, assignmentOf(actor))
+
+			if _, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, mode.suspendMode); err != nil {
+				t.Fatalf("SuspendActor: %v", err)
+			}
+
+			dp := singleHistogramDP(t, reader, lifecycleOpDurationMetric)
+			if got, ok := attrString(dp, ateattr.WorkerPoolNamespaceKey); !ok || got != wireTestAssignment().GetWorkerNamespace() {
+				t.Errorf("%s = %q (present %t), want %q", ateattr.WorkerPoolNamespaceKey, got, ok, wireTestAssignment().GetWorkerNamespace())
+			}
+			if got, ok := attrString(dp, ateattr.WorkerPoolNameKey); !ok || got != wireTestAssignment().GetWorkerPool() {
+				t.Errorf("%s = %q (present %t), want %q", ateattr.WorkerPoolNameKey, got, ok, wireTestAssignment().GetWorkerPool())
+			}
+			if got, ok := attrString(dp, ateattr.ErrorTypeKey); ok {
+				t.Errorf("%s = %q on a successful suspend, want none", ateattr.ErrorTypeKey, got)
+			}
+		})
+	}
+}
 
 // TestSuspendActor_CheckpointError exercises checkpoint error policy through
 // the suspend workflow, including retrying the persisted snapshot.
@@ -77,7 +119,7 @@ func TestSuspendActor_CheckpointError(t *testing.T) {
 					}
 					return tt.err
 				}
-				_, err := w.SuspendActor(callCtx, actorRef, mode.suspendMode)
+				_, err := w.SuspendActor(callCtx, actorRef, store.Precondition{}, mode.suspendMode)
 				if got := apierror.Code(err); got != tt.wantCode {
 					t.Fatalf("SuspendActor error = %v (code %v), want %v", err, got, tt.wantCode)
 				}
@@ -119,7 +161,7 @@ func TestSuspendActor_CheckpointError(t *testing.T) {
 				atelet.mu.Lock()
 				atelet.onCheckpoint = nil
 				atelet.mu.Unlock()
-				finished, err := w.SuspendActor(ctx, actorRef, mode.suspendMode)
+				finished, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, mode.suspendMode)
 				if err != nil {
 					t.Fatalf("SuspendActor retry: %v", err)
 				}
@@ -172,7 +214,7 @@ func TestSuspendActor_MarkedSuspending_SnapshotURI(t *testing.T) {
 		},
 	})
 	w := newMarkOnlyWorkflow(persistence)
-	_, err := w.SuspendActor(ctx, actorRef, suspendSync)
+	_, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, suspendSync)
 	assertStoppedAtDial(t, err)
 	marked := mustReadActor(t, ctx, persistence, actorRef)
 
@@ -234,7 +276,7 @@ func TestSuspendActor_MarkedSuspending_ReentryKeepsPersistedSnapshotLocation(t *
 					},
 				},
 			})
-			suspended, err := w.SuspendActor(ctx, actorRef, tt.mode)
+			suspended, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, tt.mode)
 			if err != nil {
 				t.Fatalf("SuspendActor: %v", err)
 			}
@@ -299,7 +341,7 @@ func TestSuspendActorWorkflow_SuspendedReturnsAsIs(t *testing.T) {
 				seedWorkflowActor(t, ctx, st, actorRef, "ns", "tmpl1", ateapi.ActorState_ACTOR_STATE_SUSPENDED, tc.seedOpts...)
 				seeded := mustReadActor(t, ctx, st, actorRef)
 
-				returned, err := w.SuspendActor(ctx, actorRef, mode.suspendMode)
+				returned, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, mode.suspendMode)
 				if err != nil {
 					t.Fatalf("SuspendActor: %v", err)
 				}
@@ -334,7 +376,7 @@ func TestSuspendActor_MarkedSuspending_StateMatrix(t *testing.T) {
 					a.Status.WorkerAssignment = wireTestAssignment()
 				})
 
-				_, err := w.SuspendActor(ctx, actorRef, mode.suspendMode)
+				_, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, mode.suspendMode)
 				stored := mustReadActor(t, ctx, persistence, actorRef)
 				switch seedState {
 				case ateapi.ActorState_ACTOR_STATE_RUNNING, ateapi.ActorState_ACTOR_STATE_SUSPENDING:
@@ -430,7 +472,7 @@ func TestSuspendActor_AteletSuspended_DialFailureLeavesActorRetryable(t *testing
 			storetest.MustCreateActor(t, ctx, persistence, actor)
 
 			w := newMarkOnlyWorkflow(persistence)
-			_, err := w.SuspendActor(ctx, resources.ActorRef{Atespace: "team-a", Name: "actor-1"}, suspendSync)
+			_, err := w.SuspendActor(ctx, resources.ActorRef{Atespace: "team-a", Name: "actor-1"}, store.Precondition{}, suspendSync)
 			assertStoppedAtDial(t, err)
 
 			// A dial failure is transient from this workflow's point of view: it
@@ -482,7 +524,7 @@ func TestSuspendActor_AteletSuspended_WireRequest(t *testing.T) {
 		},
 	})
 
-	if _, err := w.SuspendActor(ctx, actorRef, suspendSync); err != nil {
+	if _, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, suspendSync); err != nil {
 		t.Fatalf("SuspendActor: %v", err)
 	}
 	req := atelet.checkpointRequest()
@@ -570,7 +612,7 @@ func TestSuspendActor_Finalized_ReleasesReplacedSnapshot(t *testing.T) {
 				}
 			})
 
-			stored, err := w.SuspendActor(ctx, actorRef, suspendSync)
+			stored, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, suspendSync)
 			if err != nil {
 				t.Fatalf("SuspendActor: %v", err)
 			}
@@ -655,7 +697,7 @@ func TestSuspendActor_Finalized_PauseReleasesReplacedSnapshot(t *testing.T) {
 				Object:       &ateletpb.ObjectStorage{SnapshotUri: paused.String()},
 			}}}
 
-			stored, err := w.SuspendActor(ctx, actorRef, suspendAsync)
+			stored, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, suspendAsync)
 			if err != nil {
 				t.Fatalf("SuspendActor: %v", err)
 			}
@@ -780,7 +822,7 @@ func TestSuspendActor_Finalized_CommitsDespiteObjectStoreFailure(t *testing.T) {
 	})
 
 	objects.OnDelete = func(string, string) error { return errObjectStore }
-	stored, err := w.SuspendActor(ctx, actorRef, suspendSync)
+	stored, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, suspendSync)
 	if err != nil {
 		t.Fatalf("SuspendActor: %v", err)
 	}
@@ -837,7 +879,7 @@ func TestSuspendActor_Finalized_KeepsReplacedSnapshotOnConflict(t *testing.T) {
 		}
 	})
 
-	if _, err := w.SuspendActor(ctx, actorRef, suspendSync); apierror.Code(err) != codes.Aborted {
+	if _, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, suspendSync); apierror.Code(err) != codes.Aborted {
 		t.Fatalf("SuspendActor = %v, want code Aborted", err)
 	}
 	// Every actor update conflicts, so pin that the Aborted came from finalize
@@ -890,7 +932,7 @@ func TestSuspendActor_Finalized_KeepsCrashFromWorkerDelete(t *testing.T) {
 	seedWireWorker(t, ctx, persistence, assignmentOf(created))
 
 	w, _ := newWireCaptureWorkflow(t, workerDeletedDuringReleaseStore{Interface: persistence})
-	_, err := w.SuspendActor(ctx, actorRef, suspendSync)
+	_, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, suspendSync)
 	assertConcurrentCrashKept(t, ctx, persistence, actorRef, err, "suspend failed: "+crashMessageWorkerPodGone)
 }
 
@@ -926,7 +968,7 @@ func TestSuspendActor_Finalized_ReleasesOnlyOwnWorker(t *testing.T) {
 			seedSuspendTemplate(t, ctx, persistence, &ateapi.SnapshotConfig{StorageLocation: testStorageLocation})
 			w, _ := newWireCaptureWorkflow(t, persistence)
 			// Without a watch running, finalization must notify the scheduler itself.
-			w.workerCache = workercache.New(nil, 0)
+			w.workerCache = workercache.New(nil, time.Minute)
 			var observed *ateapi.Worker
 			w.workerCache.AddHandler(func(worker *ateapi.Worker) { observed = worker })
 			actor := &ateapi.Actor{
@@ -953,7 +995,7 @@ func TestSuspendActor_Finalized_ReleasesOnlyOwnWorker(t *testing.T) {
 				ActorUid: uid,
 			})
 
-			if _, err := w.SuspendActor(ctx, resources.ActorRef{Atespace: "team-a", Name: "shared"}, suspendSync); err != nil {
+			if _, err := w.SuspendActor(ctx, resources.ActorRef{Atespace: "team-a", Name: "shared"}, store.Precondition{}, suspendSync); err != nil {
 				t.Fatalf("SuspendActor: %v", err)
 			}
 
@@ -1012,7 +1054,7 @@ func TestSuspendActor_Finalized_MissingDurableSnapshotClearsAssignment(t *testin
 		s.Snapshots = nil
 	})
 
-	if _, err := w.SuspendActor(ctx, actorRef, suspendSync); apierror.Code(err) != codes.FailedPrecondition {
+	if _, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, suspendSync); apierror.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("SuspendActor error = %v, want FailedPrecondition for the actor it crashed", err)
 	}
 	got, err := st.GetActor(ctx, actorRef)
@@ -1230,7 +1272,7 @@ func TestSuspendAndPause_CharacteristicMatrix(t *testing.T) {
 					seedWireWorker(t, ctx, persistence, assignment)
 					w, atelet := newWireCaptureWorkflow(t, persistence)
 
-					_, err := w.SuspendActor(ctx, actorRef, mode.suspendMode)
+					_, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, mode.suspendMode)
 					stored := mustReadActor(t, ctx, persistence, actorRef)
 					got := suspendOutcome{
 						code:         apierror.Code(err),
@@ -1282,7 +1324,7 @@ func TestSuspendAndPause_FinalizeWithoutAssignment(t *testing.T) {
 				s.WorkerAssignment = nil
 			})
 
-			returned, err := w.SuspendActor(ctx, actorRef, mode.suspendMode)
+			returned, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, mode.suspendMode)
 			if got := apierror.Code(err); got != codes.FailedPrecondition {
 				t.Fatalf("%s: code = %v (err %v), want FailedPrecondition", mode.name, got, err)
 			}
@@ -1321,7 +1363,7 @@ func TestSuspendAndPause_InvalidStorageLocationRejected(t *testing.T) {
 				},
 			})
 
-			if _, err := w.SuspendActor(ctx, actorRef, mode.suspendMode); err == nil {
+			if _, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, mode.suspendMode); err == nil {
 				t.Fatalf("%s: expected error for invalid storage location, got nil", mode.name)
 			}
 			stored := mustReadActor(t, ctx, persistence, actorRef)
@@ -1558,7 +1600,7 @@ func TestSuspendActor_AppliesCheckpointState(t *testing.T) {
 				return nil
 			}
 
-			_, err := w.SuspendActor(ctx, actorRef, tt.mode)
+			_, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, tt.mode)
 			stored := mustReadActor(t, ctx, persistence, actorRef)
 			if tt.wantCode != codes.OK {
 				if got := apierror.Code(err); got != tt.wantCode {
@@ -1662,7 +1704,7 @@ func TestSuspendActor_Finalized_RecordsLocalCopyWhenKept(t *testing.T) {
 				return nil
 			}
 
-			if _, err := w.SuspendActor(ctx, actorRef, suspendSync); err != nil {
+			if _, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, suspendSync); err != nil {
 				t.Fatalf("suspend: %v", err)
 			}
 			stored := mustReadActor(t, ctx, persistence, actorRef)
@@ -1678,6 +1720,108 @@ func TestSuspendActor_Finalized_RecordsLocalCopyWhenKept(t *testing.T) {
 			want := []snapshotOutcome{{generation: 1, fidelity: memory, locality: tt.wantLocality, durable: completed}}
 			if diff := cmp.Diff(want, describeSnapshots(stored.GetStatus()), cmp.AllowUnexported(snapshotOutcome{})); diff != "" {
 				t.Errorf("snapshots mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestSuspendActor_Capabilities(t *testing.T) {
+	const node = "node-1"
+	memory := ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY
+
+	tests := []struct {
+		name             string
+		state            func(req *ateletpb.CheckpointRequest) *ateletpb.ActorSnapshotState
+		wantCaps         *ateapi.SnapshotCapabilities
+		wantCrashMessage string
+	}{
+		{
+			name: "capabilities are stored on success",
+			state: func(req *ateletpb.CheckpointRequest) *ateletpb.ActorSnapshotState {
+				return &ateletpb.ActorSnapshotState{
+					LatestDurable: &ateletpb.SnapshotReport{
+						Snapshot:     req.GetSnapshot(),
+						Capabilities: &ateletpb.SnapshotCapabilities{Required: []string{"cap-b-v1", "cap-a-v1"}},
+					},
+				}
+			},
+			wantCaps: &ateapi.SnapshotCapabilities{Required: []string{"cap-a-v1", "cap-b-v1"}},
+		},
+		{
+			name: "invalid capability token crashes actor",
+			state: func(req *ateletpb.CheckpointRequest) *ateletpb.ActorSnapshotState {
+				return &ateletpb.ActorSnapshotState{
+					LatestDurable: &ateletpb.SnapshotReport{
+						Snapshot:     req.GetSnapshot(),
+						Capabilities: &ateletpb.SnapshotCapabilities{Required: []string{"Bad_Token"}},
+					},
+				}
+			},
+			wantCrashMessage: crashMessageSnapshotCapabilitiesInvalid,
+		},
+		{
+			name: "conflicting capabilities between latest_local and latest_durable crash actor",
+			state: func(req *ateletpb.CheckpointRequest) *ateletpb.ActorSnapshotState {
+				return &ateletpb.ActorSnapshotState{
+					LatestLocal: &ateletpb.SnapshotReport{
+						Snapshot:     req.GetSnapshot(),
+						Capabilities: &ateletpb.SnapshotCapabilities{Required: []string{"cap-a-v1"}},
+					},
+					LatestDurable: &ateletpb.SnapshotReport{
+						Snapshot:     req.GetSnapshot(),
+						Capabilities: &ateletpb.SnapshotCapabilities{Required: []string{"cap-b-v1"}},
+					},
+				}
+			},
+			wantCrashMessage: crashMessageSnapshotStateConflict,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			persistence := newTestPersistence(t)
+			seedSuspendTemplate(t, ctx, persistence, &ateapi.SnapshotConfig{StorageLocation: testStorageLocation, PreferredFidelity: memory})
+			actorRef := resources.ActorRef{Atespace: "team-a", Name: "actor-1"}
+			created := storetest.MustCreateActor(t, ctx, persistence, &ateapi.Actor{
+				Metadata:      &ateapi.ResourceMetadata{Atespace: actorRef.Atespace, Name: actorRef.Name},
+				ActorTemplate: suspendTestTemplateRef(),
+				Status: &ateapi.ActorStatus{
+					State:            ateapi.ActorState_ACTOR_STATE_RUNNING,
+					AssignedNode:     node,
+					WorkerAssignment: wireTestAssignment(),
+				},
+			})
+			seedWireWorker(t, ctx, persistence, assignmentOf(created))
+			w, atelet := newWireCaptureWorkflow(t, persistence)
+			atelet.onCheckpoint = func(context.Context) error {
+				req := atelet.checkpointRequest()
+				atelet.mu.Lock()
+				atelet.checkpointState = tt.state(req)
+				atelet.mu.Unlock()
+				return nil
+			}
+
+			_, err := w.SuspendActor(ctx, actorRef, store.Precondition{}, suspendSync)
+			stored := mustReadActor(t, ctx, persistence, actorRef)
+			if tt.wantCrashMessage != "" {
+				if got := apierror.Code(err); got != codes.FailedPrecondition {
+					t.Fatalf("SuspendActor() = %v, want FailedPrecondition", err)
+				}
+				if got := stored.GetStatus().GetState(); got != ateapi.ActorState_ACTOR_STATE_CRASHED {
+					t.Errorf("state = %v, want CRASHED", got)
+				}
+				if got, want := stored.GetStatus().GetCrash().GetMessage(), "suspend failed: "+tt.wantCrashMessage; got != want {
+					t.Errorf("crash message = %q, want %q", got, want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("SuspendActor() failed: %v", err)
+			}
+			snap := snapshotAtLatestGeneration(stored.GetStatus())
+			if diff := cmp.Diff(tt.wantCaps, snap.GetCapabilities(), protocmp.Transform()); diff != "" {
+				t.Errorf("snapshot.capabilities mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}

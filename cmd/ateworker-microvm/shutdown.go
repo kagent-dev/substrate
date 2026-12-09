@@ -31,6 +31,9 @@ import (
 	"syscall"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"go.ate.dev/substrate/cmd/ateworker-microvm/internal/kata"
 )
 
@@ -69,10 +72,6 @@ func (s *AteWorkerService) gracefulShutdown(ctx context.Context) {
 	// Set this first so an RPC that arrives while we drain is turned away.
 	s.shuttingDown.Store(true)
 
-	// Cancel an in-flight run or restore. Waiting for a cold boot to finish only to
-	// SIGTERM the guest it just produced is strictly worse than aborting it.
-	s.cancelStartups(ctx)
-
 	// One deadline covers the whole drain. Waiting for the lock and waiting out
 	// SIGTERM below both run against it, so the two phases split a single grace
 	// period rather than each getting one: an RPC that burns most of the budget
@@ -80,7 +79,9 @@ func (s *AteWorkerService) gracefulShutdown(ctx context.Context) {
 	// workloadGracePeriod however the time falls between them.
 	deadline := time.Now().Add(workloadGracePeriod)
 
-	// Let checkpoints finish saving state before stopping guests.
+	// Let in-flight boots, restores and checkpoints finish before stopping
+	// guests. Canceling a boot or restore would crash an actor that has not
+	// served yet.
 	waitCtx, waitCancel := context.WithDeadline(ctx, deadline)
 	defer waitCancel()
 	if !s.inFlight.WaitIdle(waitCtx) {
@@ -136,7 +137,7 @@ func (s *AteWorkerService) gracefulShutdown(ctx context.Context) {
 // down has no workload left for this path to stop.
 type drainTarget struct {
 	id          string
-	agent       *kata.AgentClient
+	agent       *agentConn
 	workloadIDs []string
 	// hosted is the activation the drain ends, for its final record.
 	hosted *hostedActor
@@ -156,11 +157,11 @@ type guestAgent interface {
 func gracefullyStopActor(ctx context.Context, t drainTarget, deadline time.Time) {
 	id := t.id
 
-	// Obtain a kata-agent client to signal the guest: reuse the log-forwarding
+	// Obtain a kata-agent client to signal the guest: reuse the actor's retained
 	// connection if it's open, else dial a fresh one (best-effort). A dial we open
-	// here is closed here; the snapshotted client belongs to the log forwarder.
+	// here is closed here; the snapshotted client belongs to the running actor.
 	agent := t.agent
-	var dialed *kata.AgentClient
+	var dialed *agentConn
 	if agent == nil {
 		a, err := dialAgentRetry(ctx, kata.VsockSocketPath(id), 15*time.Second)
 		if err != nil {
@@ -200,6 +201,12 @@ func stopGuestWorkload(ctx context.Context, agent guestAgent, id, wid string, de
 	// An actor that installed no handler terminates immediately.
 	slog.InfoContext(ctx, "Sending SIGTERM to guest workload", slog.String("id", id), slog.String("workload", wid))
 	if err := signalWorkload(ctx, agent, wid, syscall.SIGTERM); err != nil {
+		// The agent drops a process when a wait collects its exit, which the
+		// container exit watch does. The workload has stopped.
+		if status.Code(err) == codes.NotFound {
+			slog.InfoContext(ctx, "Guest workload exited before the shutdown", slog.String("id", id), slog.String("workload", wid), slog.Any("err", err))
+			return nil
+		}
 		return fmt.Errorf("while propagating SIGTERM to workload %q: %w", wid, err)
 	}
 
@@ -213,6 +220,11 @@ func stopGuestWorkload(ctx context.Context, agent guestAgent, id, wid string, de
 	done := make(chan error, 1)
 	go func() {
 		_, err := agent.WaitProcess(waitCtx, wid, wid)
+		// The container exit watch collected the exit first. The workload
+		// has stopped.
+		if status.Code(err) == codes.NotFound {
+			err = nil
+		}
 		done <- err
 	}()
 

@@ -17,17 +17,24 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 	k8stesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/yaml"
 
@@ -49,6 +56,24 @@ func TestParseURI(t *testing.T) {
 			uri:  "ate-secret://k8s.io/default/ns1/example-api/token",
 			want: SecretRef{Namespace: "ns1", Name: "example-api", Key: "token"},
 		},
+		{
+			// Stored policies may still use these, so they keep resolving.
+			name: "uppercase scheme",
+			uri:  "ATE-SECRET://k8s.io/default/ns1/example-api/token",
+			want: SecretRef{Namespace: "ns1", Name: "example-api", Key: "token"},
+		},
+		{
+			name: "empty fragment",
+			uri:  "ate-secret://k8s.io/default/ns1/example-api/token#",
+			want: SecretRef{Namespace: "ns1", Name: "example-api", Key: "token"},
+		},
+		{name: "empty query", uri: "ate-secret://k8s.io/default/ns1/example-api/token?", wantErr: true},
+		{name: "dot segment", uri: "ate-secret://k8s.io/default/../example-api/token", wantErr: true},
+		{name: "dot key", uri: "ate-secret://k8s.io/default/ns1/example-api/.", wantErr: true},
+		{name: "trailing slash", uri: "ate-secret://k8s.io/default/ns1/example-api/token/", wantErr: true},
+		{name: "extra leading slash", uri: "ate-secret://k8s.io//default/ns1/example-api/token", wantErr: true},
+		{name: "userinfo", uri: "ate-secret://user@k8s.io/default/ns1/example-api/token", wantErr: true},
+		{name: "too long", uri: "ate-secret://k8s.io/default/ns1/example-api/" + strings.Repeat("k", 1000), wantErr: true},
 		{name: "key required", uri: "ate-secret://k8s.io/default/ns1/example-api", wantErr: true},
 		{name: "wrong scheme", uri: "https://k8s.io/default/ns1/example-api/token", wantErr: true},
 		{name: "wrong provider", uri: "ate-secret://vault.io/default/ns1/example-api/token", wantErr: true},
@@ -61,14 +86,8 @@ func TestParseURI(t *testing.T) {
 		{name: "percent-encoded separator", uri: "ate-secret://k8s.io/default/ns1/example-api/tok%2Fen", wantErr: true},
 		{name: "percent-encoding of any kind", uri: "ate-secret://k8s.io/default/ns1/example-api/tok%2Den", wantErr: true},
 		{name: "space in path", uri: "ate-secret://k8s.io/default/ns1/example-api/tok en", wantErr: true},
-
-		{name: "user info", uri: "ate-secret://user@k8s.io/default/ns1/api/token", wantErr: true},
-		{name: "empty query", uri: "ate-secret://k8s.io/default/ns1/api/token?", wantErr: true},
-		{name: "empty fragment", uri: "ate-secret://k8s.io/default/ns1/api/token#", wantErr: true},
-		{name: "trailing slash", uri: "ate-secret://k8s.io/default/ns1/api/token/", wantErr: true},
 		{name: "empty namespace", uri: "ate-secret://k8s.io/default//api/token", wantErr: true},
 		{name: "invalid namespace", uri: "ate-secret://k8s.io/default/NS/api/token", wantErr: true},
-		{name: "path traversal", uri: "ate-secret://k8s.io/default/ns1/../token", wantErr: true},
 		{name: "unparseable", uri: "://://", wantErr: true},
 	}
 	for _, tc := range tests {
@@ -187,7 +206,7 @@ func TestFetchSecretAuthorization(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			client := fake.NewSimpleClientset(secret)
-			srv := NewServer(client, authz)
+			srv := NewServer(client, authz, 0)
 			resp, err := srv.FetchSecret(context.Background(), &credprovider.FetchSecretRequest{Uri: tc.uri, ActorSpiffeId: tc.actorSpiffeID})
 			if tc.wantCode != codes.OK {
 				if len(client.Actions()) != 0 {
@@ -209,7 +228,7 @@ func TestFetchSecretAuthorization(t *testing.T) {
 
 	// A missing authorizer must fail closed.
 	t.Run("nil authorizer denies", func(t *testing.T) {
-		srv := NewServer(fake.NewSimpleClientset(secret), nil)
+		srv := NewServer(fake.NewSimpleClientset(secret), nil, 0)
 		if _, err := srv.FetchSecret(context.Background(), &credprovider.FetchSecretRequest{
 			Uri:           "ate-secret://k8s.io/default/ns1/example-api/token",
 			ActorSpiffeId: teamAURI,
@@ -266,15 +285,20 @@ func TestFetchSecret(t *testing.T) {
 			wantCode: codes.PermissionDenied,
 		},
 		{
+			name:     "remote form rejected",
+			uri:      "ate-secret://k8s.io/cluster/remote-east/ns1/example-api/token",
+			wantCode: codes.InvalidArgument,
+		},
+		{
 			name:     "bad uri",
-			uri:      "ate-secret://vault.io/ns1/example-api",
+			uri:      "ate-secret://vault.io/default/ns1/example-api",
 			wantCode: codes.InvalidArgument,
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			client := fake.NewSimpleClientset(secret, multiKey)
-			srv := NewServer(client, &NamespaceAuthorizer{allowed: map[string]map[string][]grant{"team-a": {"ns1": {{}}}}})
+			srv := NewServer(client, &NamespaceAuthorizer{allowed: map[string]map[string][]grant{"team-a": {"ns1": {{}}}}}, 0)
 			resp, err := srv.FetchSecret(context.Background(), &credprovider.FetchSecretRequest{Uri: tc.uri, ActorSpiffeId: "spiffe://substrate-actor.local/actor/team-a/my-actor"})
 			if tc.wantCode != codes.OK {
 				if status.Code(err) != tc.wantCode {
@@ -336,7 +360,7 @@ func TestFetchSecretKubernetesErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			client := fake.NewSimpleClientset()
 			client.PrependReactor("get", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, tc.err })
-			srv := NewServer(client, &NamespaceAuthorizer{allowed: map[string]map[string][]grant{"team-a": {"ns1": {{}}}}})
+			srv := NewServer(client, &NamespaceAuthorizer{allowed: map[string]map[string][]grant{"team-a": {"ns1": {{}}}}}, 0)
 			_, err := srv.FetchSecret(t.Context(), &credprovider.FetchSecretRequest{
 				Uri: "ate-secret://k8s.io/default/ns1/api/token", ActorSpiffeId: "spiffe://substrate-actor.local/actor/team-a/a",
 			})
@@ -353,7 +377,7 @@ func TestFetchSecretKubernetesErrors(t *testing.T) {
 func TestFetchSecretObservesRotation(t *testing.T) {
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "ns1"}, Data: map[string][]byte{"token": []byte("first")}}
 	client := fake.NewSimpleClientset(secret)
-	srv := NewServer(client, &NamespaceAuthorizer{allowed: map[string]map[string][]grant{"team-a": {"ns1": {{}}}}})
+	srv := NewServer(client, &NamespaceAuthorizer{allowed: map[string]map[string][]grant{"team-a": {"ns1": {{}}}}}, 0)
 	req := &credprovider.FetchSecretRequest{Uri: "ate-secret://k8s.io/default/ns1/api/token", ActorSpiffeId: "spiffe://substrate-actor.local/actor/team-a/a"}
 	first, err := srv.FetchSecret(t.Context(), req)
 	if err != nil || string(first.GetOpaqueBytes()) != "first" {
@@ -367,6 +391,182 @@ func TestFetchSecretObservesRotation(t *testing.T) {
 	if err != nil || string(next.GetOpaqueBytes()) != "rotated" {
 		t.Fatalf("fetch after rotation: %v, %v", next, err)
 	}
+}
+
+// Fetches of one Secret within the TTL share a single read, whichever key they
+// ask for. Authorization still runs on a cached Secret, a failed read is not
+// cached, and an expired entry is read again.
+func TestFetchSecretCache(t *testing.T) {
+	// team-a may read any Secret in ns1; team-b only labeled ones.
+	authz, err := newNamespaceAuthorizer(namespacePolicyFile{Policies: []atespaceNamespacePolicy{
+		{Atespace: "team-a", AllowedNamespaces: []string{"ns1"}},
+		{
+			Atespace: "team-b", AllowedNamespaces: []string{"ns1"},
+			SecretSelector: &secretSelector{MatchLabels: map[string]string{"example.com/credential": "true"}},
+		},
+	}})
+	if err != nil {
+		t.Fatalf("newNamespaceAuthorizer: %v", err)
+	}
+	const teamA = "spiffe://substrate-actor.local/actor/team-a/my-actor"
+	const teamB = "spiffe://substrate-actor.local/actor/team-b/my-actor"
+
+	type fetch struct {
+		// wait is how long to sleep before this fetch, on synctest's clock.
+		wait     time.Duration
+		actor    string
+		key      string
+		wantCode codes.Code
+	}
+	tests := []struct {
+		name string
+		ttl  time.Duration
+		// createAfter is how many fetches run before the Secret exists.
+		createAfter int
+		fetches     []fetch
+		wantGets    int
+	}{
+		{
+			name:     "keys share a read",
+			ttl:      time.Hour,
+			fetches:  []fetch{{actor: teamA, key: "token"}, {actor: teamA, key: "user"}},
+			wantGets: 1,
+		},
+		{
+			name:     "zero ttl reads every time",
+			fetches:  []fetch{{actor: teamA, key: "token"}, {actor: teamA, key: "user"}},
+			wantGets: 2,
+		},
+		{
+			name:     "cached secret still checked against labels",
+			ttl:      time.Hour,
+			fetches:  []fetch{{actor: teamA, key: "token"}, {actor: teamB, key: "token", wantCode: codes.PermissionDenied}},
+			wantGets: 1,
+		},
+		{
+			name:        "missing secret not cached",
+			ttl:         time.Hour,
+			createAfter: 1,
+			fetches:     []fetch{{actor: teamA, key: "token", wantCode: codes.PermissionDenied}, {actor: teamA, key: "token"}},
+			wantGets:    2,
+		},
+		{
+			name:     "expired entry read again",
+			ttl:      10 * time.Second,
+			fetches:  []fetch{{actor: teamA, key: "token"}, {wait: 10 * time.Second, actor: teamA, key: "token"}},
+			wantGets: 2,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client := fake.NewSimpleClientset()
+				srv := NewServer(client, authz, tc.ttl)
+				for i, f := range tc.fetches {
+					if i == tc.createAfter {
+						if err := client.Tracker().Add(&corev1.Secret{
+							ObjectMeta: metav1.ObjectMeta{Name: "example-api", Namespace: "ns1"},
+							Data:       map[string][]byte{"token": []byte("s3cr3t"), "user": []byte("bob")},
+						}); err != nil {
+							t.Fatalf("adding Secret: %v", err)
+						}
+					}
+					time.Sleep(f.wait)
+					_, err := srv.FetchSecret(context.Background(), &credprovider.FetchSecretRequest{
+						Uri:           "ate-secret://k8s.io/default/ns1/example-api/" + f.key,
+						ActorSpiffeId: f.actor,
+					})
+					if status.Code(err) != f.wantCode {
+						t.Fatalf("fetch %d: code = %v, want %v (err=%v)", i, status.Code(err), f.wantCode, err)
+					}
+				}
+				gets := 0
+				for _, a := range client.Actions() {
+					if a.Matches("get", "secrets") {
+						gets++
+					}
+				}
+				if gets != tc.wantGets {
+					t.Errorf("Secret Gets = %d, want %d", gets, tc.wantGets)
+				}
+			})
+		})
+	}
+}
+
+// gatedSecrets counts Secret Gets and holds each one until gate closes. The
+// fake clientset runs reactors under a mutex, so a blocking reactor would
+// serialize the callers instead.
+type gatedSecrets struct {
+	kubernetes.Interface
+	gate chan struct{}
+	gets atomic.Int32
+}
+
+func (g *gatedSecrets) CoreV1() typedcorev1.CoreV1Interface {
+	return gatedCoreV1{g.Interface.CoreV1(), g}
+}
+
+type gatedCoreV1 struct {
+	typedcorev1.CoreV1Interface
+	g *gatedSecrets
+}
+
+func (c gatedCoreV1) Secrets(namespace string) typedcorev1.SecretInterface {
+	return gatedSecretClient{c.CoreV1Interface.Secrets(namespace), c.g}
+}
+
+type gatedSecretClient struct {
+	typedcorev1.SecretInterface
+	g *gatedSecrets
+}
+
+func (s gatedSecretClient) Get(ctx context.Context, name string, opts metav1.GetOptions) (*corev1.Secret, error) {
+	s.g.gets.Add(1)
+	<-s.g.gate
+	return s.SecretInterface.Get(ctx, name, opts)
+}
+
+// Concurrent fetches of one Secret share a single read, even with the cache
+// disabled.
+func TestFetchSecretCollapsesConcurrentReads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &gatedSecrets{
+			Interface: fake.NewSimpleClientset(&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "example-api", Namespace: "ns1"},
+				Data:       map[string][]byte{"token": []byte("s3cr3t")},
+			}),
+			gate: make(chan struct{}),
+		}
+		srv := NewServer(client, &NamespaceAuthorizer{allowed: map[string]map[string][]grant{"team-a": {"ns1": {{}}}}}, 0)
+
+		const callers = 8
+		var wg sync.WaitGroup
+		errs := make(chan error, callers)
+		for range callers {
+			wg.Go(func() {
+				_, err := srv.FetchSecret(context.Background(), &credprovider.FetchSecretRequest{
+					Uri:           "ate-secret://k8s.io/default/ns1/example-api/token",
+					ActorSpiffeId: "spiffe://substrate-actor.local/actor/team-a/my-actor",
+				})
+				errs <- err
+			})
+		}
+		// Every caller is now parked on the read or on the flight, so none
+		// can arrive after the read completes and start its own.
+		synctest.Wait()
+		close(client.gate)
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				t.Errorf("FetchSecret: %v", err)
+			}
+		}
+		if gets := client.gets.Load(); gets != 1 {
+			t.Errorf("Secret Gets = %d, want 1 for %d concurrent callers", gets, callers)
+		}
+	})
 }
 
 // A grant narrowed by label admits only Secrets carrying those labels. A grant
@@ -417,7 +617,7 @@ func TestFetchSecretSecretNarrowing(t *testing.T) {
 			if err != nil {
 				t.Fatalf("newNamespaceAuthorizer: %v", err)
 			}
-			srv := NewServer(fake.NewSimpleClientset(model, caPool), authz)
+			srv := NewServer(fake.NewSimpleClientset(model, caPool), authz, 0)
 			resp, err := srv.FetchSecret(context.Background(), &credprovider.FetchSecretRequest{
 				Uri:           "ate-secret://k8s.io/default/ns1/" + tc.secret + "/token",
 				ActorSpiffeId: actorURI,
@@ -570,6 +770,105 @@ func TestLoadNamespaceAuthorizerRejectsUnknownFields(t *testing.T) {
 	}
 }
 
+// The provider rereads its policy when the file changes, and keeps the last
+// good policy while the file fails to load.
+func TestLoadNamespaceAuthorizerReloads(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "policy.yaml")
+	dataLink := filepath.Join(dir, "..data")
+	// path resolves through the ..data symlink, and each step swaps that
+	// symlink to a new directory, the way the kubelet updates a ConfigMap
+	// volume.
+	if err := os.Symlink(filepath.Join("..data", "policy.yaml"), path); err != nil {
+		t.Fatalf("link policy: %v", err)
+	}
+	version := 0
+	replace := func(t *testing.T, content string) {
+		t.Helper()
+		version++
+		target := fmt.Sprintf("..v%d", version)
+		if err := os.Mkdir(filepath.Join(dir, target), 0o700); err != nil {
+			t.Fatalf("create policy dir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, target, "policy.yaml"), []byte(content), 0o600); err != nil {
+			t.Fatalf("write policy: %v", err)
+		}
+		tmp := filepath.Join(dir, "..data_tmp")
+		if err := os.Symlink(target, tmp); err != nil {
+			t.Fatalf("link policy dir: %v", err)
+		}
+		if err := os.Rename(tmp, dataLink); err != nil {
+			t.Fatalf("swap policy dir: %v", err)
+		}
+	}
+	replace(t, "policies:\n- atespace: team-a\n  allowedNamespaces: [ns1]\n")
+	authz, err := LoadNamespaceAuthorizer(path)
+	if err != nil {
+		t.Fatalf("LoadNamespaceAuthorizer: %v", err)
+	}
+
+	steps := []struct {
+		name string
+		// content replaces the file; empty removes it.
+		content     string
+		wantAllowed []string
+		wantRefused []string
+		wantErr     bool
+	}{
+		{
+			name:        "grant moves to another namespace",
+			content:     "policies:\n- atespace: team-a\n  allowedNamespaces: [ns2]\n",
+			wantAllowed: []string{"ns2"},
+			wantRefused: []string{"ns1"},
+		},
+		{
+			name:        "malformed file keeps the previous policy",
+			content:     "policies:\n- atespace: team-a\n  allowedNamespace: [ns3]\n",
+			wantAllowed: []string{"ns2"},
+			wantRefused: []string{"ns3"},
+			wantErr:     true,
+		},
+		{
+			name:        "fixed file loads",
+			content:     "policies:\n- atespace: team-a\n  allowedNamespaces: [ns3]\n",
+			wantAllowed: []string{"ns3"},
+			wantRefused: []string{"ns2"},
+		},
+		{
+			name:        "missing file keeps the previous policy",
+			wantAllowed: []string{"ns3"},
+			wantErr:     true,
+		},
+		{
+			name:        "file comes back",
+			content:     "policies: []\n",
+			wantRefused: []string{"ns3"},
+		},
+	}
+	for _, step := range steps {
+		if step.content == "" {
+			if err := os.Remove(dataLink); err != nil {
+				t.Fatalf("%s: remove policy: %v", step.name, err)
+			}
+		} else {
+			replace(t, step.content)
+		}
+		for _, ns := range step.wantAllowed {
+			if !authz.Allowed("team-a", ns) || !authz.AllowedSecret("team-a", ns, nil) {
+				t.Errorf("%s: team-a/%s refused, want allowed", step.name, ns)
+			}
+		}
+		for _, ns := range step.wantRefused {
+			if authz.Allowed("team-a", ns) || authz.AllowedSecret("team-a", ns, nil) {
+				t.Errorf("%s: team-a/%s allowed, want refused", step.name, ns)
+			}
+		}
+		if err := authz.LoadError(); (err != nil) != step.wantErr {
+			t.Errorf("%s: LoadError() = %v, want error %v", step.name, err, step.wantErr)
+		}
+	}
+}
+
 // Each policy is its own grant and they are OR-ed. Merging them into one would
 // let a narrow policy take away what a broad one granted, and would AND the
 // selectors of separate policies together.
@@ -640,7 +939,7 @@ func TestFetchSecretLabelGrantHidesExistence(t *testing.T) {
 	srv := NewServer(fake.NewSimpleClientset(&corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "actor-id-ca-pool", Namespace: "ns1"},
 		Data:       map[string][]byte{"token": []byte("private")},
-	}), authz)
+	}), authz, 0)
 
 	ask := func(name string) (codes.Code, string) {
 		_, err := srv.FetchSecret(context.Background(), &credprovider.FetchSecretRequest{
@@ -674,7 +973,7 @@ func TestFetchSecretMissingSecretIsPermissionDeniedWhenEnforced(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newNamespaceAuthorizer: %v", err)
 	}
-	srv := NewServer(fake.NewSimpleClientset(), authz)
+	srv := NewServer(fake.NewSimpleClientset(), authz, 0)
 	if _, err := srv.FetchSecret(context.Background(), &credprovider.FetchSecretRequest{
 		Uri:           "ate-secret://k8s.io/default/ns1/no-such-secret/token",
 		ActorSpiffeId: "spiffe://substrate-actor.local/actor/team-a/my-actor",

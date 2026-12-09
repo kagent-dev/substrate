@@ -15,9 +15,9 @@
 // The provider's /statusz page, mirroring the atenet router's: one handler
 // serving an HTML dashboard by default and JSON under ?format=json (or
 // Accept: application/json). It shows the provider's configuration as the
-// running process holds it — notably the authorization policy loaded at
-// startup, which the ConfigMap on disk may have since drifted from. Names
-// and configuration only, never secret values.
+// running process holds it — notably the authorization policy in force, which
+// stays at the last version that loaded while the file on disk fails to parse.
+// Names and configuration only, never secret values.
 package main
 
 import (
@@ -35,12 +35,14 @@ import (
 // statusContext is the /statusz payload; the JSON form is the contract tests
 // and tooling read, the HTML form renders the same data.
 type statusContext struct {
-	Version      string              `json:"version"`
-	ProviderName string              `json:"provider_name"`
-	Args         string              `json:"args"`
-	Flags        map[string]string   `json:"flags"`
-	InjectorSAN  string              `json:"injector_san"`
-	PolicyGrants map[string][]string `json:"policy_grants"`
+	Version            string                      `json:"version"`
+	ProviderName       string                      `json:"provider_name"`
+	Args               string                      `json:"args"`
+	Flags              map[string]string           `json:"flags"`
+	InjectorSAN        string                      `json:"injector_san"`
+	PolicyGrants       map[string][]string         `json:"policy_grants"`
+	PolicyGrantDetails map[string][]NamespaceGrant `json:"policy_grant_details"`
+	PolicyError        string                      `json:"policy_error,omitempty"`
 }
 
 // newStatuszHandler serves /statusz over the provider's state.
@@ -50,12 +52,16 @@ func newStatuszHandler(srv *Server) http.HandlerFunc {
 		pflag.VisitAll(func(f *pflag.Flag) { flags[f.Name] = f.Value.String() })
 
 		data := statusContext{
-			Version:      version.String(),
-			ProviderName: ProviderName,
-			Args:         strings.Join(os.Args, " "),
-			Flags:        flags,
-			InjectorSAN:  *injectorIdentity,
-			PolicyGrants: srv.Grants(),
+			Version:            version.String(),
+			ProviderName:       ProviderName,
+			Args:               strings.Join(os.Args, " "),
+			Flags:              flags,
+			InjectorSAN:        *injectorIdentity,
+			PolicyGrants:       srv.Grants(),
+			PolicyGrantDetails: srv.GrantDetails(),
+		}
+		if err := srv.PolicyError(); err != nil {
+			data.PolicyError = err.Error()
 		}
 
 		if strings.Contains(req.Header.Get("Accept"), "application/json") || req.URL.Query().Get("format") == "json" {
@@ -88,12 +94,15 @@ provider: {{.ProviderName}}<br>
 required caller SAN: {{.InjectorSAN}}<br>
 args: {{.Args}}</p>
 
-<h2>Namespace policy (as loaded at startup)</h2>
-{{if .PolicyGrants}}
+<h2>Namespace policy</h2>
+{{if .PolicyError}}<p><b>policy file failed to load, previous policy in force:</b> {{.PolicyError}}</p>{{end}}
+{{if .PolicyGrantDetails}}
 <table>
-<tr><th>atespace</th><th>allowed namespaces</th></tr>
-{{range $atespace, $namespaces := .PolicyGrants}}
-<tr><td>{{$atespace}}</td><td>{{range $namespaces}}{{.}} {{end}}</td></tr>
+<tr><th>atespace</th><th>namespace</th><th>secret selector</th></tr>
+{{range $atespace, $grants := .PolicyGrantDetails}}
+{{range $grants}}
+<tr><td>{{$atespace}}</td><td>{{.Namespace}}</td><td>{{if .MatchLabels}}{{range $k, $v := .MatchLabels}}{{$k}}={{$v}} {{end}}{{else}}*{{end}}</td></tr>
+{{end}}
 {{end}}
 </table>
 {{else}}

@@ -168,6 +168,16 @@ groups:
                 crashes because its worker is lost, or the operation is not in
                 this list. This is the default value.
 
+  - id: registry.ate.log
+    type: attribute_group
+    brief: Metadata of container log records.
+    attributes:
+      - id: ate.log.partial
+        stability: development
+        type: boolean
+        brief: Whether another chunk of the same log line follows.
+        note: Logs only. Set to true on non-final chunks and absent otherwise.
+
   - id: registry.ate.template
     type: attribute_group
     brief: >
@@ -242,6 +252,19 @@ groups:
               brief: >
                 The scheduler places no actor on the worker. It is not active,
                 or it has not reported an actor capacity yet.
+      - id: ate.worker.name
+        stability: development
+        type: string
+        brief: The name of the Worker. A Worker is named after the UID of its pod.
+        note: >
+          Only on the ate.worker.* resource instruments. It has one value for
+          each live worker, like k8s.node.name on the Kubernetes node metrics,
+          thus the series count follows the size of the fleet. A new pod is a
+          new Worker, so it starts new series. The OpenTelemetry SDK keeps
+          2000 series for each instrument by default and folds the rest into
+          one otel.metric.overflow series. A fleet of more than 2000 workers
+          must raise OTEL_GO_X_CARDINALITY_LIMIT on ateapi.
+        examples: [0b6c1f6e-6d0a-4c43-9a43-8f4a2b0e7d11]
 
   - id: registry.ate.sandbox
     type: attribute_group
@@ -283,6 +306,22 @@ groups:
           hosted actor's sandbox has no process left. A leaf left behind by an
           earlier activation of the same actor carries its count forward.
         examples: [0, 3]
+      - id: ate.actor.exited_container.name
+        stability: development
+        type: string
+        brief: >
+          The name of an actor container that exited while its sandbox stayed
+          up.
+        note: >
+          Logs only. It is only ever recorded beside actor identity, which no
+          metric may carry. ateworker-gvisor and ateworker-microvm set it on
+          the "Actor container exited" record. The record is not a line that
+          the container wrote, so it does not use ate.actor.container.name.
+          Select the record by this key. A container can write a top-level key
+          outside ate.* in its own lines, so it can write the same message and
+          a process.exit.code. ateworker removes each ate.* key that a
+          container writes, so only ateworker can write this key.
+        examples: ["counter"]
 
   - id: registry.ate.snapshot
     type: attribute_group
@@ -434,7 +473,10 @@ groups:
                 not a failure. Thus it has no error.type key. The cause can be
                 full workers, or no worker that meets the constraints, such as a
                 wrong sandbox class or a required node that is gone. Only the
-                first cause needs more workers.
+                first cause needs more workers. An actor that is larger than
+                each worker that meets its constraints gets the error outcome
+                with FailedPrecondition, because more workers of the same size
+                do not help.
             - id: error
               stability: development
               value: error
@@ -634,6 +676,30 @@ groups:
               value: skipped
               brief: The pass could not size the cache and removed nothing. It retries on the next tick.
 
+  - id: registry.ate.dns
+    type: attribute_group
+    brief: >
+      The labels of the DNS relay of the sandbox. The relay checks each DNS
+      query of the actor against the egress policy of the actor.
+    attributes:
+      - id: ate.dns.decision
+        stability: development
+        brief: The decision of the egress policy on one DNS query.
+        type:
+          members:
+            - id: allowed
+              stability: development
+              value: allowed
+              brief: A rule of the policy allows the name. The relay sends the query to the resolvers of the worker pod.
+            - id: denied
+              stability: development
+              value: denied
+              brief: >
+                No rule allows the name, or the relay could not fetch the
+                policy and holds no earlier copy. The relay answers NXDOMAIN.
+                Thus the actor sees the same error as for a name that does not
+                exist.
+
   - id: registry.ate.stats
     type: attribute_group
     brief: The labels of the resource measurements of the actors.
@@ -679,16 +745,22 @@ groups:
               value: final
               brief: >
                 The last sample of an activation, written when a checkpoint, a
-                terminate, a graceful shutdown, or a re-host on ateworker-microvm
-                ends it. When the sandbox is still running, ateworker reads the
-                stats just before the teardown; when no read runs, or the read
-                fails or times out, it repeats the newest measured sample, or
-                writes a pending record when there is none.
+                terminate, a graceful shutdown, a sandbox that dies on its own,
+                or a re-host on ateworker-microvm ends it. When the sandbox is
+                still running, ateworker reads the stats just before the
+                teardown. After a gVisor sandbox dies, it reads the CPU and memory
+                peak, and leaves memory usage and working set out. When no read runs,
+                or the read fails or times out, it repeats the newest measured
+                sample, or writes a pending record when there is none.
       - id: ate.stats.memory.usage
         stability: development
         type: int
         brief: The memory in use, in bytes. Absolute, not per activation.
-        note: Logs only. The log field of the instrument ate.actor.stats.memory.usage.
+        note: >
+          Logs only. The log field of the instrument
+          ate.actor.stats.memory.usage. Absent on a gVisor record read after
+          the sandbox died, as its final record: its cgroup keeps the CPU, but
+          its memory went with its processes, so no one measured it.
         examples: [41943040]
       - id: ate.stats.memory.peak
         stability: development
@@ -702,7 +774,10 @@ groups:
         stability: development
         type: int
         brief: The memory in use less the reclaimable page cache, in bytes.
-        note: Logs only. The log field of the instrument ate.actor.stats.memory.working_set.
+        note: >
+          Logs only. The log field of the instrument
+          ate.actor.stats.memory.working_set. Absent on a gVisor record read
+          after the sandbox died, as ate.stats.memory.usage is.
         examples: [33554432]
       - id: ate.stats.cpu.time
         stability: development
@@ -752,48 +827,24 @@ groups:
               value: error
               brief: The resume failed.
 
-  - id: registry.external
+  - id: attributes.ate.actor.container_log
     type: attribute_group
-    brief: The attributes of the upstream OpenTelemetry registry. Substrate uses them without a change of name.
-    annotations:
-      substrate:
-        owner: opentelemetry
+    brief: >
+      The upstream attributes that only the logs of an actor container carry.
+      The semantic conventions that manifest.yaml imports define them, and no
+      metric refers to them.
     attributes:
-      - id: error.type
-        stability: stable
-        type: string
+      - ref: process.exit.code
         brief: >
-          The class of a failure, on the same instrument. If this key is absent,
-          the operation was correct. Substrate does not add a separate counter
-          for the failures. At an RPC boundary this key holds the gRPC status
-          code. On ate.imagecache.requests it holds the HTTP status of the
-          registry.
-        examples: ["ResourceExhausted", "404", "_OTHER"]
-      - id: file.name
-        stability: stable
-        type: string
-        brief: The name of one image in a snapshot.
-        examples: [pages.img]
-      - id: rpc.method
-        stability: stable
-        type: string
-        brief: The gRPC method of the request.
-        examples: ["substrate.ateapi.v1.Control/ResumeActor"]
-      - id: rpc.response.status_code
-        stability: stable
-        type: string
-        brief: The gRPC status that the server returned.
-        examples: ["OK", "RESOURCE_EXHAUSTED"]
-      - id: rpc.system.name
-        stability: stable
-        type: string
-        brief: The RPC system. otelgrpc always sets the value grpc.
-        examples: ["grpc"]
-      - id: server.port
-        stability: stable
-        type: int
-        brief: The TCP port of the server that a gRPC client called.
-        examples: [21998]
+          The exit code of the container named by
+          ate.actor.exited_container.name.
+        note: >
+          Logs only. ateworker-gvisor and ateworker-microvm set it on the
+          "Actor container exited" record. It is the value that the runtime
+          returned. Absent when the runtime gave no exit code.
+        examples: [0, 1, 137]
+      - ref: log.iostream
+        note: Logs only. Absent when stdout and stderr share a pipe.
 
   # ---------------------------------------------------------------------------
   # Metrics. ateapi
@@ -857,17 +908,26 @@ groups:
       pool, and the counts can be fractional while the replicas disagree.
       Within one replica you can add the counts together. The sum across the
       states is the size of the pool. The sum across the pools is the size of
-      the fleet. Thus this instrument is an UpDownCounter
-      and not a gauge. ateapi sets every state to 0 for each known pool. Thus a
-      full pool or an empty pool reports 0. An absent series would stop an alert
-      on idle == 0.
+      the fleet. Thus this instrument is an UpDownCounter and not a gauge. For
+      each worker with a known class, ateapi sets every state of that pool and
+      class to 0. Thus a full pool reports 0 for idle, and an alert on
+      idle == 0 fires. A pool with no Worker has no series here; atecontroller
+      reports ate.workerpool.desired_workers and ate.workerpool.ready_workers
+      for every WorkerPool, and the idle query in docs/guides/observability.md
+      uses ate.workerpool.desired_workers to take a pool with no Worker as 0
+      idle.
       The states count workers, not actor slots. A worker with 1 of 20 slots
       used and one with 19 of 20 are both partial. Do not read utilization of
       the pool from this instrument.
-      A worker with the class unknown is not capacity of the pool: the scheduler
-      puts no actor on it. Thus a query that asks how much capacity a pool has
-      must keep ate.sandbox.class, because a sum across the classes adds that
-      worker back into the total.
+      A worker counts under the class unknown from its creation, and again from
+      each restart, until its process registers and reports a class. Such a
+      worker is not capacity of the pool: the scheduler puts no actor on it.
+      Thus a query that asks how much capacity a pool has must keep
+      ate.sandbox.class, because a sum across the classes adds that worker back
+      into the total. An unknown worker seeds no series. Thus a pool whose
+      workers all count under unknown has no series for its class, and an alert
+      on idle == 0 alone does not fire for it. The idle query in
+      docs/guides/observability.md takes such a pool as 0 idle too.
     annotations:
       substrate:
         emitted_by: [ateapi]
@@ -880,6 +940,279 @@ groups:
       - ref: ate.workerpool.name
         requirement_level: required
       - ref: ate.worker.state
+        requirement_level: required
+      - ref: ate.sandbox.class
+        requirement_level: required
+
+  - id: metric.ate.worker.cpu.capacity
+    type: metric
+    metric_name: ate.worker.cpu.capacity
+    instrument: updowncounter
+    unit: "{cpu}"
+    stability: development
+    brief: The CPU cores of a worker that actors can book.
+    note: >
+      The substrate form of k8s.node.cpu.allocatable. ateapi reads it with
+      a callback from WorkerStatus.capacity, one series for each worker. A
+      worker has this series only while the scheduler can place an actor on
+      it: it is active, its process registered, it has actor slots, and it
+      reported the resource.
+      Thus a draining worker, or one that just restarted, never reads as free
+      room. Divide ate.worker.cpu.allocated by this instrument for the utilization of
+      one worker. Each ateapi replica reports every worker; take the max by
+      ate.worker.name before you add workers together.
+      The unit is cores, not the millicores of the API.
+    annotations:
+      substrate:
+        emitted_by: [ateapi]
+        golden_signals: [saturation]
+        code_anchor: cmd/ateapi/internal/controlapi/metrics.go
+        cuj: How much CPU can each worker in the pool still book?
+    attributes:
+      - ref: ate.worker.name
+        requirement_level: required
+      - ref: k8s.pod.name
+        requirement_level: required
+        note: >
+          The worker pod that the data point describes, and not the pod of
+          ateapi that sends it. The worker sends the same value as a resource
+          attribute on its own telemetry, thus the two join. A collector that
+          copies resource attributes into the labels of a series, such as
+          resource_to_telemetry_conversion, puts the ateapi pod on this key.
+        examples: [pool-a-7c9d8]
+      - ref: k8s.node.name
+        requirement_level: required
+        note: The node of the worker pod, and not the node of ateapi that sends the data point.
+        examples: [node-1]
+      - ref: ate.workerpool.namespace
+        requirement_level: required
+      - ref: ate.workerpool.name
+        requirement_level: required
+      - ref: ate.sandbox.class
+        requirement_level: required
+
+  - id: metric.ate.worker.cpu.allocated
+    type: metric
+    metric_name: ate.worker.cpu.allocated
+    instrument: updowncounter
+    unit: "{cpu}"
+    stability: development
+    brief: The CPU cores of a worker that its actors booked.
+    note: >
+      What the actors on a worker booked from WorkerStatus.allocated: their
+      limits plus the overhead of the runtime, not what they use. Every
+      worker has this series, at 0 when it holds nothing, so the ratio exists
+      and a worker that empties drops to 0 instead of leaving its last
+      bookings in the backend. It can exceed the capacity after the capacity
+      shrinks. Each ateapi replica reports every worker; take the max
+      by ate.worker.name before you add workers together.
+    annotations:
+      substrate:
+        emitted_by: [ateapi]
+        golden_signals: [saturation]
+        code_anchor: cmd/ateapi/internal/controlapi/metrics.go
+        cuj: How much CPU can each worker in the pool still book?
+    attributes:
+      - ref: ate.worker.name
+        requirement_level: required
+      - ref: k8s.pod.name
+        requirement_level: required
+        note: >
+          The worker pod that the data point describes, and not the pod of
+          ateapi that sends it. The worker sends the same value as a resource
+          attribute on its own telemetry, thus the two join. A collector that
+          copies resource attributes into the labels of a series, such as
+          resource_to_telemetry_conversion, puts the ateapi pod on this key.
+        examples: [pool-a-7c9d8]
+      - ref: k8s.node.name
+        requirement_level: required
+        note: The node of the worker pod, and not the node of ateapi that sends the data point.
+        examples: [node-1]
+      - ref: ate.workerpool.namespace
+        requirement_level: required
+      - ref: ate.workerpool.name
+        requirement_level: required
+      - ref: ate.sandbox.class
+        requirement_level: required
+
+  - id: metric.ate.worker.memory.capacity
+    type: metric
+    metric_name: ate.worker.memory.capacity
+    instrument: updowncounter
+    unit: "By"
+    stability: development
+    brief: The memory of a worker that actors can book.
+    note: >
+      The substrate form of k8s.node.memory.allocatable. ateapi reads it with
+      a callback from WorkerStatus.capacity, one series for each worker. A
+      worker has this series only while the scheduler can place an actor on
+      it: it is active, its process registered, it has actor slots, and it
+      reported the resource.
+      Thus a draining worker, or one that just restarted, never reads as free
+      room. Divide ate.worker.memory.allocated by this instrument for the utilization of
+      one worker. Each ateapi replica reports every worker; take the max by
+      ate.worker.name before you add workers together.
+    annotations:
+      substrate:
+        emitted_by: [ateapi]
+        golden_signals: [saturation]
+        code_anchor: cmd/ateapi/internal/controlapi/metrics.go
+        cuj: How much memory can each worker in the pool still book?
+    attributes:
+      - ref: ate.worker.name
+        requirement_level: required
+      - ref: k8s.pod.name
+        requirement_level: required
+        note: >
+          The worker pod that the data point describes, and not the pod of
+          ateapi that sends it. The worker sends the same value as a resource
+          attribute on its own telemetry, thus the two join. A collector that
+          copies resource attributes into the labels of a series, such as
+          resource_to_telemetry_conversion, puts the ateapi pod on this key.
+        examples: [pool-a-7c9d8]
+      - ref: k8s.node.name
+        requirement_level: required
+        note: The node of the worker pod, and not the node of ateapi that sends the data point.
+        examples: [node-1]
+      - ref: ate.workerpool.namespace
+        requirement_level: required
+      - ref: ate.workerpool.name
+        requirement_level: required
+      - ref: ate.sandbox.class
+        requirement_level: required
+
+  - id: metric.ate.worker.memory.allocated
+    type: metric
+    metric_name: ate.worker.memory.allocated
+    instrument: updowncounter
+    unit: "By"
+    stability: development
+    brief: The memory of a worker that its actors booked.
+    note: >
+      What the actors on a worker booked from WorkerStatus.allocated: their
+      limits plus the overhead of the runtime, not what they use. Every
+      worker has this series, at 0 when it holds nothing, so the ratio exists
+      and a worker that empties drops to 0 instead of leaving its last
+      bookings in the backend. It can exceed the capacity after the capacity
+      shrinks. Each ateapi replica reports every worker; take the max
+      by ate.worker.name before you add workers together.
+    annotations:
+      substrate:
+        emitted_by: [ateapi]
+        golden_signals: [saturation]
+        code_anchor: cmd/ateapi/internal/controlapi/metrics.go
+        cuj: How much memory can each worker in the pool still book?
+    attributes:
+      - ref: ate.worker.name
+        requirement_level: required
+      - ref: k8s.pod.name
+        requirement_level: required
+        note: >
+          The worker pod that the data point describes, and not the pod of
+          ateapi that sends it. The worker sends the same value as a resource
+          attribute on its own telemetry, thus the two join. A collector that
+          copies resource attributes into the labels of a series, such as
+          resource_to_telemetry_conversion, puts the ateapi pod on this key.
+        examples: [pool-a-7c9d8]
+      - ref: k8s.node.name
+        requirement_level: required
+        note: The node of the worker pod, and not the node of ateapi that sends the data point.
+        examples: [node-1]
+      - ref: ate.workerpool.namespace
+        requirement_level: required
+      - ref: ate.workerpool.name
+        requirement_level: required
+      - ref: ate.sandbox.class
+        requirement_level: required
+
+  - id: metric.ate.worker.actor.capacity
+    type: metric
+    metric_name: ate.worker.actor.capacity
+    instrument: updowncounter
+    unit: "{actor}"
+    stability: development
+    brief: The number of actors that a worker can hold.
+    note: >
+      The substrate form of k8s.node.pod.allocatable. ateapi reads it with
+      a callback from WorkerStatus.capacity, one series for each worker. A
+      worker has this series only while the scheduler can place an actor on
+      it: it is active, its process registered, it has actor slots, and it
+      reported the resource.
+      Thus a draining worker, or one that just restarted, never reads as free
+      room. Divide ate.worker.actor.allocated by this instrument for the utilization of
+      one worker. Each ateapi replica reports every worker; take the max by
+      ate.worker.name before you add workers together.
+      The actor capacity is a safety limit, like the pod limit of a kubelet,
+      and not a target. CPU and memory are the better signals of a full worker.
+    annotations:
+      substrate:
+        emitted_by: [ateapi]
+        golden_signals: [saturation]
+        code_anchor: cmd/ateapi/internal/controlapi/metrics.go
+        cuj: How many actors are in operation, and on which worker?
+    attributes:
+      - ref: ate.worker.name
+        requirement_level: required
+      - ref: k8s.pod.name
+        requirement_level: required
+        note: >
+          The worker pod that the data point describes, and not the pod of
+          ateapi that sends it. The worker sends the same value as a resource
+          attribute on its own telemetry, thus the two join. A collector that
+          copies resource attributes into the labels of a series, such as
+          resource_to_telemetry_conversion, puts the ateapi pod on this key.
+        examples: [pool-a-7c9d8]
+      - ref: k8s.node.name
+        requirement_level: required
+        note: The node of the worker pod, and not the node of ateapi that sends the data point.
+        examples: [node-1]
+      - ref: ate.workerpool.namespace
+        requirement_level: required
+      - ref: ate.workerpool.name
+        requirement_level: required
+      - ref: ate.sandbox.class
+        requirement_level: required
+
+  - id: metric.ate.worker.actor.allocated
+    type: metric
+    metric_name: ate.worker.actor.allocated
+    instrument: updowncounter
+    unit: "{actor}"
+    stability: development
+    brief: The number of actors assigned to a worker.
+    note: >
+      What the actors on a worker booked from WorkerStatus.allocated: their
+      limits plus the overhead of the runtime, not what they use. Every
+      worker has this series, at 0 when it holds nothing, so the ratio exists
+      and a worker that empties drops to 0 instead of leaving its last
+      bookings in the backend. It can exceed the capacity after the capacity
+      shrinks. Each ateapi replica reports every worker; take the max
+      by ate.worker.name before you add workers together.
+    annotations:
+      substrate:
+        emitted_by: [ateapi]
+        golden_signals: [saturation]
+        code_anchor: cmd/ateapi/internal/controlapi/metrics.go
+        cuj: How many actors are in operation, and on which worker?
+    attributes:
+      - ref: ate.worker.name
+        requirement_level: required
+      - ref: k8s.pod.name
+        requirement_level: required
+        note: >
+          The worker pod that the data point describes, and not the pod of
+          ateapi that sends it. The worker sends the same value as a resource
+          attribute on its own telemetry, thus the two join. A collector that
+          copies resource attributes into the labels of a series, such as
+          resource_to_telemetry_conversion, puts the ateapi pod on this key.
+        examples: [pool-a-7c9d8]
+      - ref: k8s.node.name
+        requirement_level: required
+        note: The node of the worker pod, and not the node of ateapi that sends the data point.
+        examples: [node-1]
+      - ref: ate.workerpool.namespace
+        requirement_level: required
+      - ref: ate.workerpool.name
         requirement_level: required
       - ref: ate.sandbox.class
         requirement_level: required
@@ -940,6 +1273,11 @@ groups:
       - ref: error.type
         requirement_level:
           conditionally_required: The operation failed. If this key is absent, the operation was correct.
+        note: >
+          The gRPC status code that the caller of ateapi gets. Substrate has
+          no separate counter for the failures: the records with this key are
+          the failures.
+        examples: ["ResourceExhausted", "NotFound"]
 
   - id: metric.ate.scheduler.assignment.duration
     type: metric
@@ -949,9 +1287,15 @@ groups:
     stability: development
     brief: The time of one attempt of the scheduler to assign a worker during a resume.
     note: >
-      One resume gives one record. ateapi retries an attempt that loses a race
+      One resume gives at most one record. ateapi retries an attempt that loses a race
       for a worker, and records only the last attempt. If the retries run out,
       the outcome is error, and error.type is the code that the caller gets.
+      If a pinned actor has no room on its node, ateapi tries to detach it from
+      that node, and the attempt on that node gives no record. Before the
+      detach, ateapi asks the scheduler for a worker on any node. If there is
+      none, that check gives the record. If the detach fails after the check,
+      the resume gives no record. After a detach that succeeds, the next
+      attempt gives the record.
       The buckets are smaller than the buckets of the lifecycle histogram.
       This step is a read of the cache and some writes to the store. It is not
       a restore of some seconds. But the buckets go to 5 s. Thus you can see a
@@ -980,6 +1324,11 @@ groups:
       - ref: error.type
         requirement_level:
           conditionally_required: The outcome is error.
+        note: >
+          The gRPC status code that the caller of ateapi gets. Substrate has
+          no separate counter for the failures: the records with this key are
+          the failures.
+        examples: ["ResourceExhausted", "NotFound"]
 
   # ---------------------------------------------------------------------------
   # Metrics. atelet
@@ -1075,6 +1424,8 @@ groups:
     attributes:
       - ref: file.name
         requirement_level: required
+        note: The name of one image in a snapshot.
+        examples: [pages.img]
       - ref: ate.template.atespace
         requirement_level: required
       - ref: ate.template.name
@@ -1111,6 +1462,13 @@ groups:
       - ref: error.type
         requirement_level:
           conditionally_required: The upload failed. If this key is absent, the upload was correct.
+        note: >
+          The gRPC status code of the failed upload. It is Canceled or
+          DeadlineExceeded when the upload was stopped, as the note of this
+          metric says. Otherwise it is the code of the error, or Internal
+          when the error has no code. Substrate has no separate counter for
+          the failures.
+        examples: ["Canceled", "DeadlineExceeded", "Internal"]
 
   - id: metric.atelet.snapshot.detach.duration
     type: metric
@@ -1143,6 +1501,13 @@ groups:
       - ref: error.type
         requirement_level:
           conditionally_required: The detach failed. If this key is absent, the detach was correct.
+        note: >
+          The gRPC status code of the failed detach. It is Canceled or
+          DeadlineExceeded when the detach was stopped, as the note of this
+          metric says. Otherwise it is the code of the error, or Internal
+          when the error has no code. Substrate has no separate counter for
+          the failures.
+        examples: ["Canceled", "DeadlineExceeded", "Internal"]
 
   - id: metric.atelet.snapshot.upload.overdue.duration
     type: metric
@@ -1371,10 +1736,13 @@ groups:
         requirement_level: required
       - ref: error.type
         requirement_level:
-          conditionally_required: >
-            The outcome is error. The key holds the HTTP status of the registry.
-            The permitted values are 401, 403, 404, 429, 500, 502, 503 and 504.
-            Each other status, and each failure with no status, reports _OTHER.
+          conditionally_required: The outcome is error.
+        note: >
+          The HTTP status of the image registry, and not a gRPC status code as
+          on the other metrics of Substrate. The permitted values are 401, 403,
+          404, 429, 500, 502, 503 and 504. Each other status, and each failure
+          with no status, reports _OTHER.
+        examples: ["404", "429", "_OTHER"]
 
   - id: metric.ate.filecache.size
     type: metric
@@ -1599,6 +1967,35 @@ groups:
         requirement_level: required
 
   # ---------------------------------------------------------------------------
+  # Metrics. ateworker
+  # ---------------------------------------------------------------------------
+
+  - id: metric.ate.dns.queries
+    type: metric
+    metric_name: ate.dns.queries
+    instrument: counter
+    unit: "{query}"
+    stability: development
+    brief: The number of actor DNS queries that the DNS relay of the sandbox checked against the egress policy, by decision.
+    note: >
+      The sandbox keeps the search domains of the worker pod and ndots:5. Thus
+      a stub resolver tries the search domains before most names, and most
+      lookups cause denials, even when a rule allows the name. Compare the
+      denied rate with its usual level. A rise means that egress policies block
+      names that actors look up. The actor sees only "bad address" or "could
+      not resolve host". The relay does not count a query that it drops or
+      rejects before the policy check, such as a malformed query.
+    annotations:
+      substrate:
+        emitted_by: [ateworker-gvisor, ateworker-microvm]
+        golden_signals: [traffic, errors]
+        code_anchor: internal/atunnel/dns/metrics.go
+        cuj: Actors cannot resolve external names. Does an egress policy deny them?
+    attributes:
+      - ref: ate.dns.decision
+        requirement_level: required
+
+  # ---------------------------------------------------------------------------
   # Metrics. Upstream instrumentation
   # ---------------------------------------------------------------------------
 
@@ -1611,9 +2008,8 @@ groups:
     brief: The time, the rate and the errors of each gRPC method on the server.
     note: >
       The otelgrpc interceptor sends this instrument. The code of Substrate does
-      not make it. This instrument is the only metric of ateworker. ateworker has it on
-      the gRPC interface that atelet calls. credprovider is the
-      kubernetes-secrets credential provider in
+      not make it. ateworker has it on the gRPC interface that atelet calls.
+      credprovider is the kubernetes-secrets credential provider in
       cmd/credential-provider/kubernetes-secrets.
     annotations:
       substrate:
@@ -1626,10 +2022,16 @@ groups:
     attributes:
       - ref: rpc.system.name
         requirement_level: required
+        note: otelgrpc always sets the value grpc.
+        examples: ["grpc"]
       - ref: rpc.method
         requirement_level: required
+        note: The full name of the gRPC method.
+        examples: ["substrate.ateapi.v1.Control/ResumeActor"]
       - ref: rpc.response.status_code
         requirement_level: required
+        note: The gRPC status that the server returned.
+        examples: ["OK", "RESOURCE_EXHAUSTED"]
 
   - id: metric.rpc.client.call.duration
     type: metric
@@ -1657,13 +2059,21 @@ groups:
     attributes:
       - ref: rpc.system.name
         requirement_level: required
+        note: otelgrpc always sets the value grpc.
+        examples: ["grpc"]
       - ref: rpc.method
         requirement_level: required
+        note: The full name of the gRPC method.
+        examples: ["substrate.ateapi.v1.Control/ResumeActor"]
       - ref: rpc.response.status_code
         requirement_level: required
+        note: The gRPC status that the client got.
+        examples: ["OK", "RESOURCE_EXHAUSTED"]
       - ref: server.port
         requirement_level:
           conditionally_required: The client called the server over TCP. A call on a unix socket has no port.
+        note: The TCP port of the gRPC server that the client called.
+        examples: [21998]
   # ---------------------------------------------------------------------------
   # The metrics that Substrate exports but does not define
   #

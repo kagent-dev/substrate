@@ -31,7 +31,9 @@ source hack/util/venv.sh
 SUITES=(
   "benchmarking/analysis ."
   "benchmarking/automation ."
+  "benchmarking/evaluate unit_tests"
   "benchmarking/locust unit_tests"
+  "benchmarking/nighthawk-egress tests"
   "benchmarking/nighthawk-ingress tests"
   "benchmarking/workloads/manifests/sweperf ."
 )
@@ -55,7 +57,7 @@ for entry in "${SUITES[@]}"; do
   if [[ -f "${dir}/requirements.txt" ]]; then
     venv_sync_requirements "${venv}" "${dir}/requirements.txt"
   fi
-  "${venv}/bin/pip" install --quiet pytest
+  venv_sync_requirements "${venv}" hack/python-tools/pytest/requirements.txt
   echo "Running ${dir}/${tests}"
   (cd "${dir}" && "${ROOT}/${venv}/bin/python" -m pytest -q "${tests}")
 done

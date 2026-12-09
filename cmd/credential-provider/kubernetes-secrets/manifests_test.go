@@ -261,7 +261,7 @@ func TestHelmAgentgatewayCredentialConfiguration(t *testing.T) {
 				t.Fatalf("render: %v\n%s", err, data)
 			}
 			decoder := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), 4096)
-			providers := map[string]int{}
+			providers, routes := map[string]int{}, map[string]int{}
 			mitmMounts, mitmVolumes, passthroughListeners := 0, 0, 0
 			for {
 				var doc struct {
@@ -306,6 +306,7 @@ func TestHelmAgentgatewayCredentialConfiguration(t *testing.T) {
 								}
 								Policies struct {
 									SubstrateEgress struct {
+										Host                string
 										CredentialProviders []struct {
 											URIAuthority string `json:"uriAuthority"`
 											Target       struct {
@@ -330,6 +331,9 @@ func TestHelmAgentgatewayCredentialConfiguration(t *testing.T) {
 							passthroughListeners++
 						}
 						for _, route := range listener.Routes {
+							if route.Policies.SubstrateEgress.Host != "" {
+								routes[listener.Protocol]++
+							}
 							for _, provider := range route.Policies.SubstrateEgress.CredentialProviders {
 								providers[listener.Protocol]++
 								if listener.Protocol == "HTTPS" {
@@ -354,8 +358,8 @@ func TestHelmAgentgatewayCredentialConfiguration(t *testing.T) {
 					}
 				}
 			}
-			if providers["HTTP"] != 1 || providers["HTTPS"] != 1 {
-				t.Fatalf("providers=%v, want one per HTTP/HTTPS route", providers)
+			if routes["HTTP"] == 0 || routes["HTTPS"] == 0 || providers["HTTP"] != routes["HTTP"] || providers["HTTPS"] != routes["HTTPS"] {
+				t.Fatalf("providers=%v, want one per HTTP/HTTPS egress route (routes=%v)", providers, routes)
 			}
 			if mitmMounts != 1 || mitmVolumes != 1 || passthroughListeners != 1 {
 				t.Fatalf("MITM mounts=%d volumes=%d passthrough listeners=%d", mitmMounts, mitmVolumes, passthroughListeners)

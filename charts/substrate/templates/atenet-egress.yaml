@@ -36,7 +36,7 @@ data:
         mode: tunnel
       accessLog:
         add:
-          substrate.connect.authority: 'destination.address + ":" + string(destination.port)'
+          substrate.connect.authority: '(destination.address.contains(":") ? "[" + destination.address + "]" : destination.address) + ":" + string(destination.port)'
       # Authorize the actor identity at CONNECT-accept, before any tunnel
       # (HTTP, TLS, or opaque TCP) is terminated. Fails closed when the
       # control plane is unreachable.
@@ -70,6 +70,26 @@ data:
           cert: /run/egress-mitm/tls.crt
           key: /run/egress-mitm/tls.key
         routes:
+        # WebSocket upgrades need HTTP/1.1 to the origin, so offer only
+        # http/1.1 in ALPN.
+        - name: websocket-upgrade
+          matches:
+          - headers:
+            - name: Connection
+              value:
+                regex: '(?i)(^|,)\s*upgrade\s*(,|$)'
+            - name: Upgrade
+              value:
+                regex: '(?i)(^|,)\s*websocket\s*(,|$)'
+          backends:
+          - dynamic: {}
+            policies:
+              backendTLS:
+                root: /etc/ssl/certs/ca-certificates.crt
+                alpn: [http/1.1]
+          policies:
+            substrateEgress:
+{{- include "substrate.egressPolicy" . | nindent 14 }}
         - backends:
           - dynamic: {}
             policies:
@@ -81,27 +101,15 @@ data:
                 {{- end }}
           policies:
             substrateEgress:
-              host: {{ include "substrate.fullname" (list "api" .) }}.{{ .Release.Namespace }}.svc:443
-              policies:
-                backendTLS:
-                  cert: /run/podidentity.podcert.ate.dev/credential-bundle.pem
-                  key: /run/podidentity.podcert.ate.dev/credential-bundle.pem
-                  root: /run/servicedns.podcert.ate.dev/trust-bundle.pem
-{{- include "substrate.credentialProviders" . | nindent 14 }}
+{{- include "substrate.egressPolicy" . | nindent 14 }}
       - protocol: HTTP
         routes:
         - backends:
           - dynamic:
-              target: 'destination.address + ":" + string(destination.port)'
+              target: '(destination.address.contains(":") ? "[" + destination.address + "]" : destination.address) + ":" + string(destination.port)'
           policies:
             substrateEgress:
-              host: {{ include "substrate.fullname" (list "api" .) }}.{{ .Release.Namespace }}.svc:443
-              policies:
-                backendTLS:
-                  cert: /run/podidentity.podcert.ate.dev/credential-bundle.pem
-                  key: /run/podidentity.podcert.ate.dev/credential-bundle.pem
-                  root: /run/servicedns.podcert.ate.dev/trust-bundle.pem
-{{- include "substrate.credentialProviders" . | nindent 14 }}
+{{- include "substrate.egressPolicy" . | nindent 14 }}
       - protocol: TLS
         tcpRoutes:
         - backends:

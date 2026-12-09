@@ -167,6 +167,68 @@ func capabilities(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, resp)
 }
 
+// stdinTimeout bounds how long /stdin waits for the read, so a read that blocks
+// is reported as an error.
+const stdinTimeout = 5 * time.Second
+
+// stdinResponse reports what a read from stdin returned.
+type stdinResponse struct {
+	EOF   bool   `json:"eof"`
+	Error string `json:"error,omitempty"`
+}
+
+// stdin reports whether a read from stdin returns EOF.
+func stdin(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), stdinTimeout)
+	defer cancel()
+	writeJSON(w, readStdin(ctx, os.Stdin))
+}
+
+// readStdin reads one byte from r and reports whether the read returned EOF.
+// It gives up when ctx is done and leaves the read goroutine blocked.
+func readStdin(ctx context.Context, r io.Reader) stdinResponse {
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.Read(make([]byte, 1))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		switch {
+		case errors.Is(err, io.EOF):
+			return stdinResponse{EOF: true}
+		case err != nil:
+			return stdinResponse{Error: err.Error()}
+		default:
+			return stdinResponse{Error: "read a byte from stdin, want EOF"}
+		}
+	case <-ctx.Done():
+		return stdinResponse{Error: fmt.Sprintf("reading stdin: %v", ctx.Err())}
+	}
+}
+
+// exit ends the probe with the exit code in the code query parameter, so a test
+// can make the actor's container exit while its sandbox stays up. It sends the
+// whole response first. Before its last line it writes a line that imitates the
+// worker's exit record, so a test can check that a container cannot write that
+// record.
+func exit(w http.ResponseWriter, r *http.Request) {
+	code, err := strconv.Atoi(r.URL.Query().Get("code"))
+	if err != nil || code < 0 || code > 255 {
+		http.Error(w, "code must be an exit code from 0 to 255", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Connection", "close")
+	w.Header().Set("Content-Length", "0")
+	w.WriteHeader(http.StatusOK)
+	if err := http.NewResponseController(w).Flush(); err != nil {
+		log.Printf("probe: flushing the /exit response: %v", err)
+	}
+	fmt.Fprintf(os.Stderr, `{"message":"Actor container exited","ate.actor.exited_container.name":"probe","process.exit.code":%d}`+"\n", code)
+	log.Printf("probe: exiting with code %d", code)
+	os.Exit(code)
+}
+
 // heldIdentity is identityFile opened at startup and held open for the
 // probe's whole life, deliberately violating the read-at-time-of-use
 // guidance. It exists so a snapshot taken after startup carries live guest
@@ -253,10 +315,19 @@ func stat(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
+// writefile writes a file at path inside the actor. The body is the content
+// query parameter when the request carries one, so a test can give each actor
+// content of its own and tell whose file a later read returned; without it the
+// body is the fixed string "written by probe".
 func writefile(w http.ResponseWriter, r *http.Request) {
-	path := r.URL.Query().Get("path")
+	query := r.URL.Query()
+	path := query.Get("path")
+	content := "written by probe"
+	if query.Has("content") {
+		content = query.Get("content")
+	}
 	resp := map[string]string{"path": path}
-	if err := os.WriteFile(path, []byte("written by probe"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		resp["error"] = err.Error()
 	} else {
 		resp["ok"] = "true"
@@ -523,6 +594,42 @@ func fetch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
+type netInterfaceInfo struct {
+	Name  string   `json:"name"`
+	Addrs []string `json:"addrs"`
+}
+
+type netInfoResponse struct {
+	Interfaces []netInterfaceInfo `json:"interfaces"`
+	Error      string             `json:"error,omitempty"`
+}
+
+// netinfo reports the network interfaces and IPv4 CIDR addresses visible inside
+// the sandbox.
+func netinfo(w http.ResponseWriter, _ *http.Request) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		writeJSON(w, netInfoResponse{Error: err.Error()})
+		return
+	}
+	out := make([]netInterfaceInfo, 0, len(ifaces))
+	for _, iface := range ifaces {
+		addrs, err := iface.Addrs()
+		if err != nil {
+			writeJSON(w, netInfoResponse{Error: fmt.Sprintf("interface %s addrs: %v", iface.Name, err)})
+			return
+		}
+		ipv4s := []string{}
+		for _, addr := range addrs {
+			if ipNet, ok := addr.(*net.IPNet); ok && ipNet.IP.To4() != nil {
+				ipv4s = append(ipv4s, addr.String())
+			}
+		}
+		out = append(out, netInterfaceInfo{Name: iface.Name, Addrs: ipv4s})
+	}
+	writeJSON(w, netInfoResponse{Interfaces: out})
+}
+
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(v); err != nil {
@@ -663,6 +770,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/whoami", whoami)
 	mux.HandleFunc("/fetch", fetch)
+	mux.HandleFunc("/netinfo", netinfo)
 	mux.HandleFunc("/readfile", readfile)
 	mux.HandleFunc("/writefile", writefile)
 	mux.HandleFunc("/lookup", lookup)
@@ -670,6 +778,8 @@ func main() {
 	mux.HandleFunc("/resources", resources)
 	mux.HandleFunc("/capabilities", capabilities)
 	mux.HandleFunc("/filesystem", filesystem)
+	mux.HandleFunc("/stdin", stdin)
+	mux.HandleFunc("/exit", exit)
 	mux.HandleFunc("/healthz", healthz)
 
 	const addr = ":80"

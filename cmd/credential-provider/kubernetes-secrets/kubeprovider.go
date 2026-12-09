@@ -14,8 +14,8 @@
 
 // This file implements the CredentialProvider plugin API backed by Kubernetes
 // Secrets. It resolves ate-secret:// URIs of the provider "k8s.io" to a Secret
-// value read straight from the Kubernetes API — so Substrate never stores the
-// secret, it only brokers a read the provider is authorized to perform.
+// value read from the Kubernetes API. Substrate never stores the secret at
+// rest, and the provider reuses each Secret it reads for --secret-cache-ttl.
 package main
 
 import (
@@ -24,9 +24,12 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
+	"time"
 
+	"golang.org/x/sync/singleflight"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/cache"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 
@@ -42,6 +45,14 @@ const ProviderName = "k8s.io"
 
 // uriScheme is the only scheme a credential URI may carry.
 const uriScheme = "ate-secret"
+
+// maxURILength matches the API's cap on CredentialHeader.credential_uri.
+const maxURILength = 1024
+
+// secretFetchTimeout caps one Secret read. The read runs detached from the
+// caller's context, so it needs a deadline of its own. It matches
+// injectionTimeout in atenet-egress, which caps the whole fetch.
+const secretFetchTimeout = 4 * time.Second
 
 // LocalLocator is the reserved leading path segment naming the local Kubernetes
 // API server the provider runs in — the only cluster served today.
@@ -66,6 +77,9 @@ type SecretRef struct {
 // ParseURI parses an ate-secret:// URI of the k8s.io provider. It
 // rejects any other scheme or provider name.
 func ParseURI(raw string) (SecretRef, error) {
+	if len(raw) > maxURILength {
+		return SecretRef{}, fmt.Errorf("credential URI is %d characters, more than %d", len(raw), maxURILength)
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return SecretRef{}, fmt.Errorf("parsing credential URI %q: %w", raw, err)
@@ -76,11 +90,14 @@ func ParseURI(raw string) (SecretRef, error) {
 	if u.Host != ProviderName {
 		return SecretRef{}, fmt.Errorf("credential URI %q: provider is %q, this provider serves %q", raw, u.Host, ProviderName)
 	}
+	if u.User != nil {
+		return SecretRef{}, fmt.Errorf("credential URI %q: userinfo is not allowed", raw)
+	}
 	// The grammar is scheme/host/path only; a query or fragment means the caller
 	// assumed a syntax this provider does not honor, so reject it rather than
 	// silently ignore it.
-	if u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") {
-		return SecretRef{}, fmt.Errorf("credential URI %q: user info, query, and fragment components are not allowed", raw)
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return SecretRef{}, fmt.Errorf("credential URI %q: query and fragment components are not allowed", raw)
 	}
 	// Reject percent-encoding in the path of secret uri.
 	if u.EscapedPath() != u.Path {
@@ -89,8 +106,11 @@ func ParseURI(raw string) (SecretRef, error) {
 
 	segments := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
 	for i, s := range segments {
-		if s == "" {
+		switch s {
+		case "":
 			return SecretRef{}, fmt.Errorf("credential URI %q: empty path segment %d", raw, i)
+		case ".", "..":
+			return SecretRef{}, fmt.Errorf("credential URI %q: dot segment %d is not allowed", raw, i)
 		}
 	}
 
@@ -120,15 +140,36 @@ type Server struct {
 	client kubernetes.Interface
 	// nsAuth restricts which namespaces an atespace may resolve secrets from.
 	nsAuth *NamespaceAuthorizer
+
+	// ttl is how long a Secret read is reused. 0 disables caching.
+	ttl time.Duration
+	// secrets maps "namespace/name" to a cachedSecret until ttl passes.
+	secrets *cache.Expiring
+	// flight collapses concurrent reads of one Secret into a single Get.
+	flight singleflight.Group
+}
+
+// cachedSecret is the part of a Secret that FetchSecret uses.
+type cachedSecret struct {
+	labels map[string]string
+	data   map[string][]byte
 }
 
 // NewServer builds a Kubernetes credential provider with a default-deny policy.
-func NewServer(client kubernetes.Interface, nsAuth *NamespaceAuthorizer) *Server {
-	return &Server{client: client, nsAuth: nsAuth}
+// Each Secret read is reused for ttl; 0 reads on every call.
+func NewServer(client kubernetes.Interface, nsAuth *NamespaceAuthorizer, ttl time.Duration) *Server {
+	return &Server{client: client, nsAuth: nsAuth, ttl: ttl, secrets: cache.NewExpiring()}
 }
 
 // Grants exposes the enforced atespace→namespace policy for /statusz.
 func (s *Server) Grants() map[string][]string { return s.nsAuth.Grants() }
+
+// GrantDetails exposes each grant and its secretSelector labels for /statusz.
+func (s *Server) GrantDetails() map[string][]NamespaceGrant { return s.nsAuth.GrantDetails() }
+
+// PolicyError reports why the policy file failed to load while an older
+// policy stays in force, for /statusz.
+func (s *Server) PolicyError() error { return s.nsAuth.LoadError() }
 
 // FetchSecret resolves one ate-secret:// URI to its Secret value.
 func (s *Server) FetchSecret(ctx context.Context, req *credprovider.FetchSecretRequest) (*credprovider.FetchSecretResponse, error) {
@@ -149,7 +190,7 @@ func (s *Server) FetchSecret(ctx context.Context, req *credprovider.FetchSecretR
 		slog.String("actor", req.GetActorSpiffeId()),
 	)
 
-	secret, err := s.client.CoreV1().Secrets(ref.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
+	secret, err := s.getSecret(ctx, ref.Namespace, ref.Name)
 	if err != nil {
 		if k8serrors.IsNotFound(err) {
 			// Authorization is enforced, so a missing Secret must look the
@@ -166,7 +207,7 @@ func (s *Server) FetchSecret(ctx context.Context, req *credprovider.FetchSecretR
 	// Step 3: the Secret is in hand, so a grant narrowed by label can finally
 	// be settled. This refusal and the NotFound above give the same code and
 	// message, so a caller learns nothing from the difference.
-	if !s.nsAuth.AllowedSecret(atespace, ref.Namespace, secret.GetLabels()) {
+	if !s.nsAuth.AllowedSecret(atespace, ref.Namespace, secret.labels) {
 		slog.WarnContext(ctx, "credential request denied: secret does not match the grant",
 			slog.String("atespace", atespace),
 			slog.String("namespace", ref.Namespace),
@@ -175,11 +216,56 @@ func (s *Server) FetchSecret(ctx context.Context, req *credprovider.FetchSecretR
 		return nil, status.Errorf(codes.PermissionDenied, "atespace %q is not permitted to resolve secret %s/%s", atespace, ref.Namespace, ref.Name)
 	}
 
-	value, err := selectKey(secret.Data, ref.Key)
+	value, err := selectKey(secret.data, ref.Key)
 	if err != nil {
 		return nil, status.Errorf(codes.NotFound, "secret %s/%s: %v", ref.Namespace, ref.Name, err)
 	}
 	return &credprovider.FetchSecretResponse{OpaqueBytes: value}, nil
+}
+
+// getSecret returns the Secret namespace/name, reading it from Kubernetes when
+// there is no live cache entry.
+func (s *Server) getSecret(ctx context.Context, namespace, name string) (cachedSecret, error) {
+	key := namespace + "/" + name
+	if secret, ok := s.cached(key); ok {
+		return secret, nil
+	}
+
+	// The read outlives the caller: the leader of a flight going away must
+	// not fail the callers that joined it.
+	ch := s.flight.DoChan(key, func() (any, error) {
+		// A flight that finished between the miss above and DoChan has
+		// already stored a fresh entry.
+		if secret, ok := s.cached(key); ok {
+			return secret, nil
+		}
+		getCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), secretFetchTimeout)
+		defer cancel()
+		secret, err := s.client.CoreV1().Secrets(namespace).Get(getCtx, name, metav1.GetOptions{})
+		if err != nil {
+			return nil, err
+		}
+		entry := cachedSecret{labels: secret.GetLabels(), data: secret.Data}
+		if s.ttl > 0 {
+			s.secrets.Set(key, entry, s.ttl)
+		}
+		return entry, nil
+	})
+	select {
+	case <-ctx.Done():
+		return cachedSecret{}, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return cachedSecret{}, res.Err
+		}
+		return res.Val.(cachedSecret), nil
+	}
+}
+
+func (s *Server) cached(key string) (cachedSecret, bool) {
+	v, ok := s.secrets.Get(key)
+	secret, _ := v.(cachedSecret)
+	return secret, ok
 }
 
 // authorize checks the actor identity and its namespace grant before reading
