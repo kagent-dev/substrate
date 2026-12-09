@@ -27,6 +27,9 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"go.ate.dev/substrate/internal/ateletdial"
@@ -36,10 +39,12 @@ import (
 	"go.ate.dev/substrate/internal/egresspolicy"
 	"go.ate.dev/substrate/internal/installdefaults"
 	"go.ate.dev/substrate/internal/linuxsys"
+	"go.ate.dev/substrate/internal/netns"
 	"go.ate.dev/substrate/internal/nodepath"
 	"go.ate.dev/substrate/internal/proto/ateworkerpb"
 	"go.ate.dev/substrate/internal/resources"
 	"go.ate.dev/substrate/internal/serverboot"
+	"golang.org/x/sys/unix"
 )
 
 // resolvConfPath holds the worker pod's resolvers. Tests override it.
@@ -141,6 +146,9 @@ func Start(ctx context.Context, cfg Config, upstream string) (*Tunnel, error) {
 	if err != nil {
 		return nil, fmt.Errorf("configuring ingress: %w", err)
 	}
+	if err := lowerPortFloor(ctx, cfg.ListenAddress, cfg.ConnectListenAddress); err != nil {
+		return nil, err
+	}
 	if err := serve(ctx, "atunnel", cfg.ListenAddress, ingressServer.Serve); err != nil {
 		return nil, err
 	}
@@ -166,6 +174,77 @@ func Start(ctx context.Context, cfg Config, upstream string) (*Tunnel, error) {
 			cfg:        cfg,
 			ateletTLS:  ateletTLS},
 		nil
+}
+
+// portFloor is the lowest port that a process without CAP_NET_BIND_SERVICE
+// may bind in its network namespace.
+const portFloor = "net/ipv4/ip_unprivileged_port_start"
+
+// lowerPortFloor sets portFloor to 0 when an address listens below it and the
+// process lacks CAP_NET_BIND_SERVICE. atunnel listens on 443, the worker holds
+// no CAP_NET_BIND_SERVICE, and CRI-O leaves a pod's floor at the kernel default
+// of 1024. The floor belongs to the caller's network namespace, which is the
+// pod's for the worker.
+func lowerPortFloor(ctx context.Context, addresses ...string) error {
+	var lowAddress string
+	lowPort := 0
+	for _, address := range addresses {
+		// net.Listen binds an empty address to an ephemeral port, and reports
+		// an address it cannot parse with the listener that failed.
+		_, service, err := net.SplitHostPort(address)
+		if err != nil {
+			continue
+		}
+		port, err := net.LookupPort("tcp", service)
+		if err != nil {
+			continue
+		}
+		if port > 0 && (lowPort == 0 || port < lowPort) {
+			lowAddress, lowPort = address, port
+		}
+	}
+	if lowPort == 0 {
+		return nil
+	}
+	data, err := os.ReadFile("/proc/sys/" + portFloor)
+	if err != nil {
+		// A process that can bind below any floor needs no floor to listen.
+		if held, capErr := holdsNetBindService(); capErr == nil && held {
+			return nil
+		}
+		return err
+	}
+	floor, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		return fmt.Errorf("while parsing %s: %w", portFloor, err)
+	}
+	if lowPort >= floor {
+		return nil
+	}
+	held, err := holdsNetBindService()
+	if err != nil {
+		return fmt.Errorf("while reading the process capabilities: %w", err)
+	}
+	if held {
+		return nil
+	}
+	if err := netns.SetSysctls(netns.Sysctl{Key: portFloor, Value: "0"}); err != nil {
+		return fmt.Errorf("while setting %s to 0 to listen on %s: %w", portFloor, lowAddress, err)
+	}
+	slog.InfoContext(ctx, "atunnel lowered the port floor", slog.String("sysctl", portFloor),
+		slog.Int("from", floor), slog.Int("to", 0), slog.String("address", lowAddress))
+	return nil
+}
+
+// holdsNetBindService reports whether the process's effective capabilities
+// include CAP_NET_BIND_SERVICE.
+func holdsNetBindService() (bool, error) {
+	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var caps [2]unix.CapUserData
+	if err := unix.Capget(&hdr, &caps[0]); err != nil {
+		return false, err
+	}
+	return caps[0].Effective&(1<<unix.CAP_NET_BIND_SERVICE) != 0, nil
 }
 
 // serve listens on address and runs serveFn on it, exiting the process if it
