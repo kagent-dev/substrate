@@ -345,6 +345,26 @@ func TestSetWorkerSandboxRuntimes(t *testing.T) {
 		req:           &ateletpb.SetWorkerSandboxRuntimesRequest{Epoch: 3, SandboxClasses: reqClasses(reqCompat("d547"))},
 		wantForwarded: forwarded(wantCompat("d547")),
 	}, {
+		name: "forwards worker declared capabilities",
+		req: func() *ateletpb.SetWorkerSandboxRuntimesRequest {
+			classes := reqClasses()
+			classes[0].DeclaredCapabilities = &ateletpb.WorkerCapabilities{Supported: []string{"cap-a-v1", "cap-b-v2"}}
+			return &ateletpb.SetWorkerSandboxRuntimesRequest{Epoch: 3, SandboxClasses: classes}
+		}(),
+		wantForwarded: func() []*ateapi.SetWorkerSandboxRuntimesRequest {
+			want := forwarded()
+			want[0].GetSandboxClasses()[0].DeclaredCapabilities = &ateapi.WorkerCapabilities{Supported: []string{"cap-a-v1", "cap-b-v2"}}
+			return want
+		}(),
+	}, {
+		name: "collapses empty capabilities submessage to nil when forwarding",
+		req: func() *ateletpb.SetWorkerSandboxRuntimesRequest {
+			classes := reqClasses()
+			classes[0].DeclaredCapabilities = &ateletpb.WorkerCapabilities{}
+			return &ateletpb.SetWorkerSandboxRuntimesRequest{Epoch: 3, SandboxClasses: classes}
+		}(),
+		wantForwarded: forwarded(),
+	}, {
 		name:     "rejects missing sandbox classes without forwarding",
 		req:      &ateletpb.SetWorkerSandboxRuntimesRequest{Epoch: 3},
 		wantCode: codes.InvalidArgument,
@@ -659,14 +679,16 @@ func TestReportActorCrashedNamesTheCallingWorker(t *testing.T) {
 		ActorName:     "actor-1",
 		ActorUid:      "01234567-89ab-cdef-0123-456789abcdef",
 		Message:       "cloud-hypervisor exited",
+		ActivationUid: "bbde9529-e971-4147-8b2a-49e0aa4d55b0",
 	}); err != nil {
 		t.Fatalf("ReportActorCrashed() failed: %v", err)
 	}
 	want := []*ateapi.ReportActorCrashedRequest{{
-		Worker:   &ateapi.ObjectRef{Name: "pod-a"},
-		Actor:    &ateapi.ObjectRef{Atespace: "team-a", Name: "actor-1"},
-		ActorUid: "01234567-89ab-cdef-0123-456789abcdef",
-		Message:  "cloud-hypervisor exited",
+		Worker:        &ateapi.ObjectRef{Name: "pod-a"},
+		Actor:         &ateapi.ObjectRef{Atespace: "team-a", Name: "actor-1"},
+		ActorUid:      "01234567-89ab-cdef-0123-456789abcdef",
+		Message:       "cloud-hypervisor exited",
+		ActivationUid: "bbde9529-e971-4147-8b2a-49e0aa4d55b0",
 	}}
 	if diff := cmp.Diff(want, workers.gotCrashed, protocmp.Transform()); diff != "" {
 		t.Errorf("forwarded request mismatch (-want +got):\n%s", diff)

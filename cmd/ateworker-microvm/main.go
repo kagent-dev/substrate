@@ -50,12 +50,15 @@ import (
 	"go.ate.dev/substrate/internal/ateworker/register"
 	"go.ate.dev/substrate/internal/atunnel"
 	"go.ate.dev/substrate/internal/bootid"
+	"go.ate.dev/substrate/internal/hardware"
 	"go.ate.dev/substrate/internal/nodepath"
 	"go.ate.dev/substrate/internal/otlprelay"
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/proto/ateworkerpb"
 	"go.ate.dev/substrate/internal/resources"
+	"go.ate.dev/substrate/internal/sandboxruntimes"
 	"go.ate.dev/substrate/internal/serverboot"
+	"go.ate.dev/substrate/internal/serverboot/pprofserver"
 	"go.ate.dev/substrate/internal/version"
 	"go.ate.dev/substrate/internal/workerstats"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
@@ -78,6 +81,7 @@ var (
 		"Unix socket of atelet's OTLP relay to export telemetry through, keeping it off the pod network. Empty, or absent at startup, exports directly to OTEL_EXPORTER_OTLP_ENDPOINT instead.")
 
 	tunnelConfig = atunnel.RegisterFlags(pflag.CommandLine)
+	pprofCfg     = pprofserver.RegisterFlags(pflag.CommandLine)
 
 	readinessListenAddress = pflag.String("readiness-listen-address", "0.0.0.0:8080", "Address for the HTTP /readyz and /healthz probes")
 	maxActors              = pflag.Int("max-actors", 1000, "How many actors this worker will host at once")
@@ -89,7 +93,7 @@ var (
 const minUsageSampleInterval = 50 * time.Second
 
 func main() {
-	pid1.RunIfPID1()
+	pid1.RunIfPID1(pid1.Options{})
 	pflag.Parse()
 	if *showVersion {
 		fmt.Println(version.String())
@@ -115,8 +119,12 @@ func do(ctx context.Context) error {
 	if err := serverboot.SetLogLevel(*logLevelFlag); err != nil {
 		return err
 	}
-	if err := preview.Init(*previewFlags...); err != nil {
+	previewGates, err := preview.New(*previewFlags...)
+	if err != nil {
 		return fmt.Errorf("invalid --preview: %w", err)
+	}
+	if err := pprofCfg.Validate(); err != nil {
+		return fmt.Errorf("invalid pprof configuration: %w", err)
 	}
 	slog.InfoContext(ctx, "ateworker-microvm booting", slog.String("version", version.Version))
 	if *maxActors < 0 {
@@ -169,6 +177,7 @@ func do(ctx context.Context) error {
 		serverboot.Fatal(ctx, "Failed to initialize metrics", err)
 	}
 	defer serverboot.ShutdownProvider("MeterProvider", mp.Shutdown)
+	go pprofserver.Start(ctx, pprofCfg)
 
 	lp, err := serverboot.InitLogging(ctx, serverboot.LoggingOptions{
 		ServiceName:  serviceName,
@@ -234,11 +243,17 @@ func do(ctx context.Context) error {
 		return fmt.Errorf("while delegating the worker cgroup: %w", err)
 	}
 
-	tunnel, err := atunnel.Start(ctx, *tunnelConfig, actornet.ActorHTTPUpstream)
+	workerPodIPs := register.ParsePodIPs(*podIPs)
+	ipv6ActorNetworking := previewGates.IsEnabled(preview.GateActorIPv6)
+	families, err := actornet.IPFamiliesForPodIPs(workerPodIPs, ipv6ActorNetworking)
 	if err != nil {
 		return err
 	}
-	ateworkerService := NewService(*podUID, *chBinary, *guestDebug, *maxActors, tunnel, actorLogger, bootID)
+	tunnel, err := atunnel.Start(ctx, *tunnelConfig, actornet.ActorHTTPUpstream, mp.Meter(serviceName))
+	if err != nil {
+		return err
+	}
+	ateworkerService := NewService(*podUID, *chBinary, *guestDebug, *maxActors, tunnel, actorLogger, bootID, families)
 	ateworkerService.throttleMemory = cgroup.PSIEnabled(cgroup.Root)
 	if !ateworkerService.throttleMemory {
 		slog.WarnContext(ctx, "Kernel has no cgroup memory pressure (PSI), so actor cgroups get no memory limit and an actor over its booking can restart the worker")
@@ -262,8 +277,10 @@ func do(ctx context.Context) error {
 	)
 	ateworkerpb.RegisterWorkerServer(svr, ateworkerService)
 	reflection.Register(svr)
+	var sandboxRuntimes register.SandboxRuntimes
 	readiness := &serverboot.Readiness{}
 	readiness.AddCheck("registered", ateworkerService.epoch.Registered)
+	readiness.AddCheck("sandbox-runtimes", sandboxRuntimes.Reported)
 
 	// Trap SIGTERM (sent by the kubelet at the start of the pod's termination grace
 	// period) and propagate it into the guest so the actor can save its state and
@@ -291,15 +308,20 @@ func do(ctx context.Context) error {
 	// Report retries every failure it can outlast, including the window before
 	// the Worker record exists; anything that reaches here is a misconfiguration
 	// no restart-in-place will fix.
+	var runtimeAttributes sandboxruntimes.Attributes
+	if families.Has(actornet.IPv6) {
+		runtimeAttributes = sandboxruntimes.Attributes{hardware.AttrActorIPFamilies: families.String()}
+	}
 	reportConfig := register.ReportConfig{
 		SocketPath:           nodepath.WorkerSupportSocket,
 		CredentialBundlePath: tunnelConfig.CredentialBundle,
 		TrustBundlePath:      tunnelConfig.TrustBundle,
 		AteletSPIFFEID:       tunnelConfig.BrokerIdentity,
 		Actors:               *maxActors,
-		PodIPs:               register.ParsePodIPs(*podIPs),
+		PodIPs:               workerPodIPs,
 		MemoryReservedBytes:  memoryReservedBytes,
 		ActorOverhead:        actorOverhead,
+		RuntimeAttributes:    runtimeAttributes,
 		SandboxClass:         string(atev1.SandboxClassMicroVM),
 		RuntimesFile:         nodepath.WorkerSandboxRuntimesPath(*podUID),
 	}
@@ -309,7 +331,7 @@ func do(ctx context.Context) error {
 		ateworkerService.crashReporter = reporter
 	}
 	go func() {
-		err := register.Report(ctx, reportConfig, &ateworkerService.epoch)
+		err := register.Report(ctx, reportConfig, &ateworkerService.epoch, &sandboxRuntimes)
 		if err != nil && ctx.Err() == nil {
 			serverboot.Fatal(ctx, "Failed to register worker", err)
 		}
@@ -364,7 +386,7 @@ type AteWorkerService struct {
 
 	// Serializes lifecycle RPCs per actor.
 	locks *actorlock.Locks
-	// Tracks lifecycle RPCs for shutdown cancellation and draining.
+	// Tracks lifecycle RPCs so shutdown can wait for them.
 	inFlight *actorlock.InFlight
 	// crashReporter reports actors whose micro-VM died. Nil if it could not
 	// be set up.
@@ -388,6 +410,7 @@ type AteWorkerService struct {
 	podUID     string
 	chBinary   string
 	guestDebug bool
+	families   actornet.IPFamilies
 
 	// snapshotWrites holds a slot per CH snapshot write in flight, whose page
 	// cache memoryReservedBytes budgets for.
@@ -420,7 +443,7 @@ type AteWorkerService struct {
 var _ ateworkerpb.WorkerServer = (*AteWorkerService)(nil)
 
 // NewService creates a new AteWorkerService.
-func NewService(podUID, chBinary string, guestDebug bool, maxActors int, tunnel *atunnel.Tunnel, actorLogger *actorlog.ActorLogger, bootID string) *AteWorkerService {
+func NewService(podUID, chBinary string, guestDebug bool, maxActors int, tunnel *atunnel.Tunnel, actorLogger *actorlog.ActorLogger, bootID string, families actornet.IPFamilies) *AteWorkerService {
 	s := &AteWorkerService{
 		locks:          actorlock.New(),
 		inFlight:       actorlock.NewInFlight(),
@@ -430,6 +453,7 @@ func NewService(podUID, chBinary string, guestDebug bool, maxActors int, tunnel 
 		podUID:         podUID,
 		chBinary:       chBinary,
 		guestDebug:     guestDebug,
+		families:       families,
 		snapshotWrites: make(chan struct{}, snapshotWriteSlots),
 		tunnel:         tunnel,
 		actorLogger:    actorLogger,
@@ -440,8 +464,8 @@ func NewService(podUID, chBinary string, guestDebug bool, maxActors int, tunnel 
 }
 
 // beginRPC registers before checking the drain flag so shutdown cannot miss it.
-func (s *AteWorkerService) beginRPC(actorUID, name string, cancel context.CancelFunc) (func(), error) {
-	release := s.inFlight.Add(actorUID, name, cancel)
+func (s *AteWorkerService) beginRPC(actorUID, name string) (func(), error) {
+	release := s.inFlight.Add(actorUID, name)
 	if err := s.rejectIfDraining(); err != nil {
 		release()
 		return nil, err
@@ -488,12 +512,4 @@ func (s *AteWorkerService) rejectIfDraining() error {
 		return apierror.Unavailable("worker draining: not accepting new workloads")
 	}
 	return nil
-}
-
-// cancelStartups cancels all boots and restores, leaving checkpoints running.
-func (s *AteWorkerService) cancelStartups(ctx context.Context) {
-	for _, actorUID := range s.inFlight.CancelStartups() {
-		slog.InfoContext(ctx, "Cancelling in-progress workload startup RPC due to graceful shutdown",
-			slog.String("actorUID", actorUID))
-	}
 }

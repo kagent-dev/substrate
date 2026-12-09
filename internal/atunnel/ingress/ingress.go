@@ -42,9 +42,9 @@ const (
 	// mTLS CONNECT tunnels from the ingress router.
 	DefaultConnectPort = 8443
 
-	// staleAssignmentHeader distinguishes an atunnel routing rejection from a
+	// StaleAssignmentHeader distinguishes an atunnel routing rejection from a
 	// 421 returned by the actor application itself.
-	staleAssignmentHeader = "X-Ate-Assignment-Stale"
+	StaleAssignmentHeader = "X-Ate-Assignment-Stale"
 	// TargetPortHeader carries the port to reach on the actor: the CONNECT
 	// :authority's port for arbitrary-port ingress, or the default 80
 	// otherwise (see atenet-router's HandleRequestHeaders). cfg.Upstream is
@@ -194,7 +194,7 @@ func newActorProxy(upstream *url.URL, dial DialFunc) *httputil.ReverseProxy {
 		// Prevent untrusted actor responses from spoofing routing rejections
 		// to trigger cache evictions and stream restarts in the ingress router.
 		ModifyResponse: func(resp *http.Response) error {
-			resp.Header.Del(staleAssignmentHeader)
+			resp.Header.Del(StaleAssignmentHeader)
 			return nil
 		},
 		Transport: newProtocolMirrorTransport(dial),
@@ -304,6 +304,10 @@ func (s *Server) serve(ctx context.Context, lis net.Listener, handler http.Handl
 		Handler:           handler,
 		TLSConfig:         tlsConfig,
 		ReadHeaderTimeout: 10 * time.Second,
+		// Close a connection the router stopped reading. A write to it blocks
+		// its handler, a stream reset queues behind that write, and
+		// Deactivate waits for the handler.
+		HTTP2: &http.HTTP2Config{WriteByteTimeout: 10 * time.Second},
 	}
 	done := make(chan struct{})
 	go func() {
@@ -385,26 +389,40 @@ func (s *Server) serveH1Connect(w http.ResponseWriter, upstream net.Conn, ctx co
 		return
 	}
 
-	relayWithHalfClose(ctx, log, upstream, rw, downstream, downstream)
+	relayWithHalfClose(ctx, log, upstream, rw, downstream, downstream, func() { _ = downstream.Close() })
 }
 
 func (s *Server) serveH2Connect(w http.ResponseWriter, r *http.Request, upstream net.Conn, ctx context.Context, log *slog.Logger) {
 	// A HTTP/2 CONNECT tunnel is a pair of streams, not a hijackable TCP
 	// socket. Send the response headers before copying so the peer can start
 	// sending DATA frames, then flush each upstream write promptly.
+	rc := http.NewResponseController(w)
 	w.WriteHeader(http.StatusOK)
-	if err := http.NewResponseController(w).Flush(); err != nil {
+	if err := rc.Flush(); err != nil {
 		return
 	}
 
-	relayWithHalfClose(ctx, log, upstream, r.Body, flushingWriter{ResponseWriter: w}, r.Body)
+	// A write deadline in the past resets the stream, so a copy blocked on
+	// the router's flow-control window returns and the relay can finish
+	// before this handler does. The deadline is a fixed time: time.Now() can
+	// equal the server's clock, and the reset then runs from a timer. A
+	// stream the router reset, or one whose connection closed, is closed
+	// already and its writes fail, so it gets no reset.
+	abort := func() {
+		if r.Context().Err() == nil {
+			_ = rc.SetWriteDeadline(time.Unix(1, 0))
+		}
+	}
+	relayWithHalfClose(ctx, log, upstream, r.Body, flushingWriter{ResponseWriter: w}, r.Body, abort)
 }
 
 // relayWithHalfClose copies a CONNECT stream between the router
 // (downstream) and the actor (upstream). It half-closes the actor connection
 // when the router stops sending, and closes the downstream when the actor
-// does, so a router that reuses tunnels doesn't send into a dead one.
-func relayWithHalfClose(ctx context.Context, log *slog.Logger, upstream net.Conn, downstreamReader io.Reader, downstreamWriter io.Writer, downstreamCloser io.Closer) {
+// does, so a router that reuses tunnels doesn't send into a dead one. On
+// cancel it aborts the downstream and waits for the actor-to-router copy: an
+// HTTP/2 ResponseWriter must not be used once its handler returned.
+func relayWithHalfClose(ctx context.Context, log *slog.Logger, upstream net.Conn, downstreamReader io.Reader, downstreamWriter io.Writer, downstreamCloser io.Closer, abortDownstream func()) {
 	start := time.Now()
 	go func() {
 		n, err := io.Copy(upstream, downstreamReader)
@@ -421,6 +439,8 @@ func relayWithHalfClose(ctx context.Context, log *slog.Logger, upstream net.Conn
 	case <-ctx.Done():
 		log.DebugContext(ctx, "atunnel CONNECT canceled", slog.Any("cause", context.Cause(ctx)), slog.Duration("after", time.Since(start)))
 		_ = upstream.Close()
+		abortDownstream()
+		<-actorDone
 	case <-actorDone:
 	}
 	_ = downstreamCloser.Close()
@@ -579,7 +599,7 @@ func (s *Server) authorize(r *http.Request) (*activation, context.Context, func(
 var errActorDeactivated = errors.New("ingress: actor deactivated")
 
 func sendRejectResponse(w http.ResponseWriter) {
-	w.Header().Set(staleAssignmentHeader, "true")
+	w.Header().Set(StaleAssignmentHeader, "true")
 	http.Error(w, "misdirected request", http.StatusMisdirectedRequest)
 }
 

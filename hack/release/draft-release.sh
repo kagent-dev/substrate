@@ -48,12 +48,16 @@ usage() {
 errfile="$(mktemp)"
 trap 'rm -f "${errfile}"' EXIT
 
-# api <step> <gh api args...> prints the response. On failure it prints the
-# step and gh's error, and returns 1; gh's error stays in ${errfile}.
+source "${ROOT}/hack/util/gh-retry.sh"
+
+# api <step> <gh api args...> prints the response, retrying HTTP 5xx errors.
+# On failure it prints the step and gh's error, and returns 1; gh's error
+# stays in ${errfile}. Pipe the output to jq rather than using gh's --jq,
+# which hides the status of an HTML 5xx page, so it would not be retried.
 api() {
   local step="$1"
   shift
-  if ! gh api "$@" 2>"${errfile}"; then
+  if ! gh_with_retries api "$@" 2>"${errfile}"; then
     echo "error: ${step}: $(<"${errfile}")" >&2
     return 1
   fi
@@ -64,7 +68,7 @@ api() {
 # failure (gh not logged in, rate limit) stops the script with gh's error, so
 # it is not mistaken for "not found".
 exists() {
-  if gh api "$1" --silent 2>"${errfile}"; then
+  if gh_with_retries api "$1" --silent 2>"${errfile}"; then
     return 0
   fi
   if grep -qE 'HTTP (404|422)' "${errfile}"; then
@@ -113,7 +117,7 @@ fi
 # Tags come from the API because a local clone may lack them (release tags
 # can sit on release-X.Y branches).
 base="${tag%%-*}"
-tags="$(api "listing tags" "repos/${REPO}/tags" --paginate --jq '.[].name')"
+tags="$(api "listing tags" "repos/${REPO}/tags" --paginate | jq -r '.[].name')"
 # With no tags at all (a fork, for example), the notes would silently cover
 # the whole history. GitHub needs the previous tag in ${REPO} itself.
 if ! grep -qE "${SEMVER}" <<<"${tags}"; then
@@ -137,12 +141,28 @@ if [[ -n "${previous}" ]]; then
   generate_args+=(-f "previous_tag_name=${previous}")
 fi
 if ! notes="$(api "generating notes" "repos/${REPO}/releases/generate-notes" \
-  "${generate_args[@]}" --jq .body)"; then
+  "${generate_args[@]}" | jq -r .body)"; then
   if grep -q 'HTTP 404' "${errfile}"; then
     echo "GitHub answers 404 here when the token cannot write to ${REPO}." \
       "Generating notes needs write access, even for --dry-run." >&2
   fi
   exit 1
+fi
+
+# The previous release gets its fixes on its own release-X.Y branch as
+# cherry-picks, which are new commits, so GitHub lists their pull requests on
+# main again. Drop the pull requests named in that branch's commit subjects
+# since it left main. A subject that names a pull request for another reason,
+# such as a revert, drops it too. For a patch release both tags are on one
+# branch, so nothing is dropped. Like the committer list below, this reads
+# both tags from the local clone.
+if [[ -n "${previous}" ]]; then
+  fork_point="$(git merge-base "${previous}" "${target}")"
+  shipped="$(git log --format=%s "${fork_point}..${previous}" \
+    | { grep -oE '#[0-9]+' || true; } | tr -d '#' | sort -u)"
+  if [[ -n "${shipped}" ]]; then
+    notes="$(grep -vE "/pull/($(paste -sd'|' - <<<"${shipped}"))\$" <<<"${notes}")"
+  fi
 fi
 
 # These repositories publish images and binaries in the release workflow.
@@ -185,11 +205,12 @@ fi
 
 # GitHub only lists first-time contributors; list everyone, as v0.1.0 did.
 # get-contributors.sh reads the range from the local clone, so both ends must
-# be present locally (the release workflow checks out full history).
+# be present locally (the release workflow checks out full history). It skips
+# the commits of the pull requests dropped above.
 if [[ -n "${previous}" ]]; then
   owner="${REPO%%/*}"
   name="${REPO#*/}"
-  contributors="$(ORG="${owner}" REPO="${name}" \
+  contributors="$(ORG="${owner}" REPO="${name}" SKIP_PRS="${shipped}" \
     "${ROOT}/hack/util/get-contributors.sh" "${previous}..${target}" | tail -n +2)"
   if [[ -n "${contributors}" ]]; then
     notes+=$'\n\n## Committers in this release\n\n'
@@ -210,7 +231,10 @@ if [[ "${dry_run}" == true ]]; then
   echo "Dry run: no release created."
   exit 0
 fi
-if gh release view "${tag}" --repo "${REPO}" >/dev/null 2>&1; then
+# Not gh release view: it can report a failed lookup as "release not found".
+existing="$(api "checking for an existing release" "repos/${REPO}/releases" \
+  --paginate | jq -r --arg tag "${tag}" '.[] | select(.tag_name == $tag) | .id')"
+if [[ -n "${existing}" ]]; then
   echo "A release for ${tag} already exists; left unchanged."
   exit 0
 fi

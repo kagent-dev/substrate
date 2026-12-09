@@ -321,6 +321,17 @@ The egress gateway's credentialProviders: the bundled k8s.io provider when
 credentialProvider.enabled, then atenetEgress.extraCredentialProviders. Renders
 nothing when there are none, so every injection fails closed.
 */}}
+{{/* The substrateEgress policy every egress route applies. */}}
+{{- define "substrate.egressPolicy" -}}
+host: {{ include "substrate.fullname" (list "api" .) }}.{{ .Release.Namespace }}.svc:443
+policies:
+  backendTLS:
+    cert: /run/podidentity.podcert.ate.dev/credential-bundle.pem
+    key: /run/podidentity.podcert.ate.dev/credential-bundle.pem
+    root: /run/servicedns.podcert.ate.dev/trust-bundle.pem
+{{ include "substrate.credentialProviders" . }}
+{{- end -}}
+
 {{- define "substrate.credentialProviders" -}}
 {{- $providers := list -}}
 {{- if .Values.credentialProvider.enabled -}}

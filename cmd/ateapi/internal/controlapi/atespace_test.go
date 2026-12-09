@@ -71,9 +71,10 @@ func TestAtespace_EndToEndOpenFGAScenarios(t *testing.T) {
 	storeID := storesResp.GetStores()[0].GetId()
 
 	svc := &RPCService{
-		impl: newServiceImpl(persistence, nil),
+		gates: testGates,
+		impl:  newServiceImpl(persistence, testGates),
 	}
-	interceptor := authz.UnaryServerInterceptor(authorizer)
+	interceptor := authz.UnaryServerInterceptor(authorizer, nil)
 
 	asUser := func(id string) context.Context {
 		return principal.InjectContext(ctx, principal.PrincipalInfo{
@@ -198,7 +199,7 @@ func TestAtespace_EndToEndOpenFGAScenarios(t *testing.T) {
 	}
 
 	// --- Scenario 3: Atomic rollback if DeleteAtespacePolicies fails after DELETE FROM atespaces ---
-	if _, err := persistence.DeleteActorTemplate(ctx, resources.ActorTemplateRefFromActorTemplate(tmpl), store.DeletePreconditions{}); err != nil {
+	if _, err := persistence.DeleteActorTemplate(ctx, resources.ActorTemplateRefFromActorTemplate(tmpl), store.Precondition{}); err != nil {
 		t.Fatalf("DeleteActorTemplate failed: %v", err)
 	}
 	// Install a temporary PostgreSQL BEFORE DELETE trigger on OpenFGA's `tuple` table

@@ -42,7 +42,35 @@ fi
 # this E2E test setup; production keeps the gateway's normal root behavior.
 root_image="${image}"
 if [[ "${gateway}" == agentgateway ]]; then
-  root_image="envoyproxy/envoy:v1.39.5@sha256:8fc594a5d85eb76dca24155cfb9208882406873932b20cf33649a0a611194c43"
+  root_image="envoyproxy/envoy:v1.40.0@sha256:459f2a6404c340fe6afccd69d85527012d47f3c036765493e6f8f3113fa384de"
+fi
+
+# The Envoy gateway's ext-proc unconditionally mounts the optional
+# atenet-token-exchange-ca ClusterTrustBundle. Populate it with the cluster's
+# live service-DNS CA before patching atenet-egress so the rolled pod trusts
+# local token exchange origins too.
+if [[ "${gateway}" == envoy ]]; then
+  servicedns_ctb="$(kubectl --context "${context}" get clustertrustbundles -l podcert.ate.dev/canarying=live \
+    -o jsonpath='{range .items[?(@.spec.signerName=="servicedns.podcert.ate.dev/identity")]}{.metadata.name}{"\n"}{end}' | head -n1)"
+  if [[ -z "${servicedns_ctb}" ]]; then
+    echo "error: no live servicedns ClusterTrustBundle found" >&2
+    exit 1
+  fi
+  ctb_api_version="$(kubectl --context "${context}" get clustertrustbundle "${servicedns_ctb}" -o jsonpath='{.apiVersion}')"
+  indented_bundle="$(kubectl --context "${context}" get clustertrustbundle "${servicedns_ctb}" -o jsonpath='{.spec.trustBundle}' | sed 's/^/    /')"
+  if [[ -z "${indented_bundle}" ]]; then
+    echo "error: ClusterTrustBundle ${servicedns_ctb} has an empty trustBundle" >&2
+    exit 1
+  fi
+  kubectl --context "${context}" apply -f - <<EOF
+apiVersion: ${ctb_api_version}
+kind: ClusterTrustBundle
+metadata:
+  name: atenet-token-exchange-ca
+spec:
+  trustBundle: |
+${indented_bundle}
+EOF
 fi
 
 # Use the helper image's public roots on every Pod start. The separate init

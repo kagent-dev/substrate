@@ -36,12 +36,12 @@ import (
 // test restates them rather than importing the controller so that a change to
 // the defaults has to be made deliberately in both places.
 var (
-	gvisorWorkerCapabilities  = []corev1.Capability{"NET_ADMIN", "SYS_ADMIN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "CHOWN", "NET_RAW", "SETFCAP"}
-	microVMWorkerCapabilities = []corev1.Capability{"NET_ADMIN", "SYS_ADMIN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "CHOWN", "MKNOD", "SETFCAP", "FSETID", "SETPCAP"}
-	// virtiofsd's default child set: what its serving child keeps in its
-	// permitted and effective sets after it drops the rest. With file handles
-	// off it does not add DAC_READ_SEARCH.
-	virtiofsdChildCapabilities = []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "SETGID", "SETUID", "MKNOD", "SETFCAP"}
+	gvisorWorkerCapabilities  = []corev1.Capability{"NET_ADMIN", "SYS_ADMIN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "CHOWN", "NET_RAW", "SETFCAP", "IPC_LOCK"}
+	microVMWorkerCapabilities = []corev1.Capability{"NET_ADMIN", "SYS_ADMIN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "CHOWN", "SETFCAP", "FSETID", "SETPCAP"}
+	// virtiofsd's child set: what its serving child keeps in its permitted and
+	// effective sets after it drops the rest. With --modcaps=-mknod and file
+	// handles off, it omits MKNOD and DAC_READ_SEARCH.
+	virtiofsdChildCapabilities = []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "SETGID", "SETUID", "SETFCAP"}
 )
 
 // capabilityBits are the Linux capability numbers (include/uapi/linux/capability.h)
@@ -49,7 +49,7 @@ var (
 // masks in /proc/<pid>/status.
 var capabilityBits = map[corev1.Capability]uint{
 	"CHOWN": 0, "DAC_OVERRIDE": 1, "DAC_READ_SEARCH": 2, "FOWNER": 3, "FSETID": 4, "KILL": 5,
-	"SETGID": 6, "SETUID": 7, "SETPCAP": 8, "NET_BIND_SERVICE": 10, "NET_ADMIN": 12, "NET_RAW": 13,
+	"SETGID": 6, "SETUID": 7, "SETPCAP": 8, "NET_BIND_SERVICE": 10, "NET_ADMIN": 12, "NET_RAW": 13, "IPC_LOCK": 14,
 	"SYS_CHROOT": 18, "SYS_PTRACE": 19, "SYS_ADMIN": 21, "MKNOD": 27, "AUDIT_WRITE": 29, "SETFCAP": 31,
 }
 
@@ -124,7 +124,7 @@ func processesNamed(t *testing.T, procs []procstatus.Process, name string) []pro
 
 // assertVirtiofsdChild checks virtiofsd's serving child. virtiofsd forks it
 // into new namespaces and then only waits for it, so the child is the
-// virtiofsd whose parent is also virtiofsd. The child keeps its eight
+// virtiofsd whose parent is also virtiofsd. The child keeps its seven
 // capabilities in the permitted and effective sets and clears its bounding set
 // with PR_CAPBSET_DROP, which libcap-ng only issues while CAP_SETPCAP is
 // effective. A worker without SETPCAP leaves the child's bounding set at the
@@ -293,6 +293,7 @@ func assertWorkerFilesystem(t *testing.T, raw string) {
 			Path, Contents string
 			UID, GID, Mode uint32
 		}
+		DeletedFiles []string
 	}
 	if err := json.Unmarshal([]byte(raw), &response); err != nil {
 		t.Fatal(err)
@@ -310,5 +311,8 @@ func assertWorkerFilesystem(t *testing.T, raw string) {
 	}
 	if response.Files[0].Path == response.Files[1].Path {
 		t.Fatalf("rootfs and durable-directory checks returned the same path: %s", raw)
+	}
+	if !slices.Equal(response.DeletedFiles, []string{"/usr/share/doc/ca-certificates/copyright"}) {
+		t.Fatalf("deleted image file did not stay absent: %s", raw)
 	}
 }

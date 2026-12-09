@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -69,5 +70,25 @@ func TestEnsureUsesCache(t *testing.T) {
 	digests["vmlinux"] = strings.Repeat("0", 64)
 	if err := Ensure(ctx, dir, "amd64", digests, func(string) {}); err == nil {
 		t.Fatal("Ensure() with a stale cache and no network succeeded")
+	}
+}
+
+// The digests in the template come from ate-setup's versions, so ours must match.
+func TestVersionsMatchAteSetup(t *testing.T) {
+	src, err := os.ReadFile("../../../cmd/ate-setup/internal/steps/microvm.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, ours := range map[string]string{
+		"defaultKataVersion":            KataVersion,
+		"defaultCloudHypervisorVersion": CloudHypervisorVersion,
+	} {
+		m := regexp.MustCompile(name + `\s*=\s*"([^"]+)"`).FindSubmatch(src)
+		if m == nil {
+			t.Fatalf("ate-setup has no %s", name)
+		}
+		if string(m[1]) != ours {
+			t.Errorf("ate-setup %s = %q, ours = %q", name, m[1], ours)
+		}
 	}
 }

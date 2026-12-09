@@ -26,6 +26,7 @@ import (
 	"go.ate.dev/substrate/cmd/ateapi/internal/ateletauth/ateletauthtest"
 	"go.ate.dev/substrate/cmd/ateapi/internal/store/storetest"
 	"go.ate.dev/substrate/internal/apierror"
+	"go.ate.dev/substrate/internal/preview"
 	"google.golang.org/grpc/codes"
 )
 
@@ -84,7 +85,7 @@ func mustGetWorker(t *testing.T, s *Server, name string) *ateapi.Worker {
 func TestAcquireWorkerEpoch(t *testing.T) {
 	st, cleanup := storetest.SetupTestStore(t)
 	defer cleanup()
-	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil)
+	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil, preview.NewForTest(t))
 	seedReportedWorker(t, st, testNode, &ateapi.WorkerResources{Actors: 1})
 	authed := ateletauthtest.ContextWith(ateletauthtest.CertOn(t, testNode))
 
@@ -109,7 +110,7 @@ func TestAcquireWorkerEpoch(t *testing.T) {
 func TestAcquireWorkerEpoch_NewWorker(t *testing.T) {
 	st, cleanup := storetest.SetupTestStore(t)
 	defer cleanup()
-	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil)
+	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil, preview.NewForTest(t))
 	seedWorker(t, st, testWorkerName, testNode, &ateapi.WorkerStatus{State: ateapi.WorkerState_WORKER_STATE_UNAVAILABLE})
 	authed := ateletauthtest.ContextWith(ateletauthtest.CertOn(t, testNode))
 
@@ -125,7 +126,7 @@ func TestAcquireWorkerEpoch_NewWorker(t *testing.T) {
 func TestAcquireWorkerEpoch_Errors(t *testing.T) {
 	st, cleanup := storetest.SetupTestStore(t)
 	defer cleanup()
-	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil)
+	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil, preview.NewForTest(t))
 	seedReportedWorker(t, st, testNode, &ateapi.WorkerResources{Actors: 1})
 	authed := ateletauthtest.ContextWith(ateletauthtest.CertOn(t, testNode))
 	ref := &ateapi.ObjectRef{Name: testWorkerName}
@@ -160,7 +161,7 @@ func TestAcquireWorkerEpoch_Errors(t *testing.T) {
 func TestRegisterWorker(t *testing.T) {
 	st, cleanup := storetest.SetupTestStore(t)
 	defer cleanup()
-	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil)
+	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil, preview.NewForTest(t))
 	seedReportedWorker(t, st, testNode, &ateapi.WorkerResources{Actors: 1, CpuMillicores: 2000, MemoryBytes: 0})
 	authed := ateletauthtest.ContextWith(ateletauthtest.CertOn(t, testNode))
 
@@ -205,7 +206,7 @@ func TestRegisterWorker(t *testing.T) {
 func TestRegisterWorker_Epochs(t *testing.T) {
 	st, cleanup := storetest.SetupTestStore(t)
 	defer cleanup()
-	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil)
+	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil, preview.NewForTest(t))
 	authed := ateletauthtest.ContextWith(ateletauthtest.CertOn(t, testNode))
 	seeded := func() *ateapi.WorkerStatus {
 		return &ateapi.WorkerStatus{
@@ -308,7 +309,7 @@ func TestRegisterWorker_Epochs(t *testing.T) {
 func TestRegisterWorker_OtherNodeIsNotFound(t *testing.T) {
 	st, cleanup := storetest.SetupTestStore(t)
 	defer cleanup()
-	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil)
+	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil, preview.NewForTest(t))
 	seedReportedWorker(t, st, testNode, &ateapi.WorkerResources{Actors: 1})
 
 	_, err := s.RegisterWorker(ateletauthtest.ContextWith(ateletauthtest.CertOn(t, "some-other-node")), registerRequest(testEpoch, 4094))
@@ -329,7 +330,7 @@ func TestRegisterWorker_OtherNodeIsNotFound(t *testing.T) {
 func TestRegisterWorker_Errors(t *testing.T) {
 	st, cleanup := storetest.SetupTestStore(t)
 	defer cleanup()
-	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil)
+	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil, preview.NewForTest(t))
 	seedReportedWorker(t, st, testNode, &ateapi.WorkerResources{Actors: 1})
 	authed := ateletauthtest.ContextWith(ateletauthtest.CertOn(t, testNode))
 	without := func(mutate func(*ateapi.RegisterWorkerRequest)) *ateapi.RegisterWorkerRequest {
@@ -369,7 +370,7 @@ func TestRegisterWorker_Errors(t *testing.T) {
 func TestRegisterWorker_RejectsNonsense(t *testing.T) {
 	st, cleanup := storetest.SetupTestStore(t)
 	defer cleanup()
-	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil)
+	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil, preview.NewForTest(t))
 	seeded := seedReportedWorker(t, st, testNode, &ateapi.WorkerResources{Actors: 4094})
 	authed := ateletauthtest.ContextWith(ateletauthtest.CertOn(t, testNode))
 
@@ -406,7 +407,7 @@ func TestRegisterWorker_RejectsNonsense(t *testing.T) {
 func TestSetWorkerSandboxRuntimes(t *testing.T) {
 	st, cleanup := storetest.SetupTestStore(t)
 	defer cleanup()
-	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil)
+	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil, preview.NewForTest(t))
 	authed := ateletauthtest.ContextWith(ateletauthtest.CertOn(t, testNode))
 
 	amd64, arm64 := testCompat("amd64"), testCompat("arm64")
@@ -541,7 +542,7 @@ func TestSetWorkerSandboxRuntimes(t *testing.T) {
 func TestSetWorkerSandboxRuntimes_SortsAttributes(t *testing.T) {
 	st, cleanup := storetest.SetupTestStore(t)
 	defer cleanup()
-	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil)
+	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil, preview.NewForTest(t))
 	seedReportedWorker(t, st, testNode, &ateapi.WorkerResources{Actors: 1})
 	authed := ateletauthtest.ContextWith(ateletauthtest.CertOn(t, testNode))
 
@@ -575,10 +576,57 @@ func TestSetWorkerSandboxRuntimes_SortsAttributes(t *testing.T) {
 	}
 }
 
+func TestSetWorkerSandboxRuntimes_NormalizesCapabilities(t *testing.T) {
+	st, cleanup := storetest.SetupTestStore(t)
+	defer cleanup()
+	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil, preview.NewForTest(t))
+	seedReportedWorker(t, st, testNode, &ateapi.WorkerResources{Actors: 1})
+	authed := ateletauthtest.ContextWith(ateletauthtest.CertOn(t, testNode))
+
+	report := func(caps *ateapi.WorkerCapabilities) *ateapi.Worker {
+		t.Helper()
+		req := runtimesRequest(testEpoch)
+		cls := testClass("gvisor", testCompat("amd64"))
+		cls.DeclaredCapabilities = caps
+		req.SandboxClasses = []*ateapi.WorkerSandboxClass{cls}
+		got, err := s.SetWorkerSandboxRuntimes(authed, req)
+		if err != nil {
+			t.Fatalf("SetWorkerSandboxRuntimes() failed: %v", err)
+		}
+		return got.GetWorker()
+	}
+
+	// Unsorted tokens are stored sorted.
+	first := report(&ateapi.WorkerCapabilities{Supported: []string{"cap-b-v1", "cap-a-v1"}})
+	wantCls := testClass("gvisor", testCompat("amd64"))
+	wantCls.DeclaredCapabilities = &ateapi.WorkerCapabilities{Supported: []string{"cap-a-v1", "cap-b-v1"}}
+	if diff := cmp.Diff([]*ateapi.WorkerSandboxClass{wantCls}, first.GetStatus().GetSandboxClasses(), protocmp.Transform()); diff != "" {
+		t.Fatalf("sandbox_classes mismatch (-want +got):\n%s", diff)
+	}
+
+	// Reordered repeat is a no-op (sameClasses matches after normalization).
+	reordered := report(&ateapi.WorkerCapabilities{Supported: []string{"cap-a-v1", "cap-b-v1"}})
+	if got, want := reordered.GetMetadata().GetVersion(), first.GetMetadata().GetVersion(); got != want {
+		t.Errorf("version = %d after reordered repeat, want %d unchanged", got, want)
+	}
+
+	// Empty capabilities submessage collapses to nil.
+	cleared := report(&ateapi.WorkerCapabilities{})
+	if got := cleared.GetStatus().GetSandboxClasses()[0].GetDeclaredCapabilities(); got != nil {
+		t.Errorf("empty capabilities = %v, want nil", got)
+	}
+
+	// Nil repeat after empty submessage is a no-op.
+	nilRepeat := report(nil)
+	if got, want := nilRepeat.GetMetadata().GetVersion(), cleared.GetMetadata().GetVersion(); got != want {
+		t.Errorf("version = %d after nil repeat, want %d unchanged", got, want)
+	}
+}
+
 func TestSetWorkerSandboxRuntimes_Errors(t *testing.T) {
 	st, cleanup := storetest.SetupTestStore(t)
 	defer cleanup()
-	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil)
+	s := New(st, &fakeControl{}, testAteletSPIFFEID, nil, "", nil, preview.NewForTest(t))
 	seedReportedWorker(t, st, testNode, &ateapi.WorkerResources{Actors: 1})
 	authed := ateletauthtest.ContextWith(ateletauthtest.CertOn(t, testNode))
 	without := func(mutate func(*ateapi.SetWorkerSandboxRuntimesRequest)) *ateapi.SetWorkerSandboxRuntimesRequest {

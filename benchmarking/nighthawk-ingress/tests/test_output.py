@@ -18,12 +18,17 @@ Uses a canned dict in the exact shape json_format.MessageToDict(
 preserving_proto_field_name=True) produces from a real session output
 (uint64 counters as strings, Durations as '30s' strings)."""
 
+import json
 import sys
 from pathlib import Path
+from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import pytest
+from kubernetes import client, config
 
-import output as output_mod
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from nighthawk_common import output as output_mod
 
 
 def benchmark_result(
@@ -196,8 +201,87 @@ def test_capacity_summary_no_testing_stage():
     assert "max_total_rps" not in summary
 
 
+@pytest.mark.parametrize("testing_stage", [True, False])
+def test_write_artifacts(tmp_path, monkeypatch, testing_stage):
+    session = dict(SESSION)
+    if not testing_stage:
+        del session["testing_stage_result"]
+    monkeypatch.setattr(output_mod, "parse_output_textproto", lambda text, desc_path: session)
+    output_path = tmp_path / "output.textproto"
+    output_path.write_text("textproto")
+
+    # The keyword set of the nighthawk-ingress runner, plus extra.
+    summary, got_testing_stage = output_mod.write_artifacts(
+        output_path,
+        "nighthawk.desc",
+        tag="abc123",
+        name="cap2",
+        envoy_cpu=4,
+        actors=100,
+        client_concurrency=16,
+        tail_latency_slo_ms=None,
+        extra={"mode": "http"},
+    )
+
+    assert got_testing_stage is testing_stage
+    assert summary["mode"] == "http"
+    results = (tmp_path / "results.json").read_text()
+    assert results.endswith("}\n")
+    assert json.loads(results) == session
+    capacity = (tmp_path / "capacity.json").read_text()
+    assert capacity.endswith("}\n")
+    assert json.loads(capacity) == summary
+    stats = [json.loads(line) for line in (tmp_path / "stats.jsonl").read_text().splitlines()]
+    assert [rec["metric"] for rec in stats] == [
+        "nighthawk_adjusting_000",
+        "nighthawk_adjusting_001",
+    ] + (["nighthawk_testing"] if testing_stage else [])
+    assert {(rec["tag"], rec["test_name"]) for rec in stats} == {("abc123", "cap2")}
+
+
+def test_write_status_configmap_creates_configmap_and_handles_auth():
+    v1 = mock.Mock()
+    with (
+        mock.patch.object(output_mod.config, "load_incluster_config") as incluster,
+        mock.patch.object(output_mod.config, "load_kube_config") as kubeconfig,
+        mock.patch.object(output_mod.client, "CoreV1Api", return_value=v1),
+    ):
+        output_mod.write_status_configmap("job-1", '{"converged": true}')
+    incluster.assert_called_once_with()
+    kubeconfig.assert_not_called()
+    ns, body = v1.create_namespaced_config_map.call_args.args
+    assert ns == "benchmarking"
+    assert v1.create_namespaced_config_map.call_args.kwargs == {"_request_timeout": 15}
+    assert body.metadata.name == "job-1"
+    assert body.metadata.namespace == "benchmarking"
+    assert body.metadata.labels == {"app": "substrate-benchmark-runner"}
+    assert body.data == {"status.json": '{"converged": true}'}
+
+    v1.reset_mock()
+    with (
+        mock.patch.object(output_mod.config, "load_incluster_config", side_effect=config.ConfigException("no")),
+        mock.patch.object(output_mod.config, "load_kube_config") as kubeconfig,
+        mock.patch.object(output_mod.client, "CoreV1Api", return_value=v1),
+    ):
+        output_mod.write_status_configmap("job-2", "{}")
+    kubeconfig.assert_called_once_with()
+    v1.create_namespaced_config_map.assert_called_once()
+
+    with (
+        mock.patch.object(output_mod.config, "load_incluster_config", side_effect=config.ConfigException("no")),
+        mock.patch.object(output_mod.config, "load_kube_config", side_effect=config.ConfigException("no")),
+        pytest.raises(RuntimeError, match="no Kubernetes credentials available"),
+    ):
+        output_mod.write_status_configmap("job-3", "{}")
+
+    v1.create_namespaced_config_map.side_effect = client.ApiException(status=403, reason="Forbidden")
+    with (
+        mock.patch.object(output_mod.config, "load_incluster_config"),
+        mock.patch.object(output_mod.client, "CoreV1Api", return_value=v1),
+        pytest.raises(client.ApiException),
+    ):
+        output_mod.write_status_configmap("job-4", "{}")
+
+
 if __name__ == "__main__":
-    for fn_name, fn in sorted(dict(globals()).items()):
-        if fn_name.startswith("test_") and callable(fn):
-            fn()
-            print(f"PASS {fn_name}")
+    sys.exit(pytest.main([__file__]))
