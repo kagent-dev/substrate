@@ -53,6 +53,15 @@ empty, the object-store plugin uses the pod's ambient credentials, so an
 annotation like `eks.amazonaws.com/role-arn` or `iam.gke.io/gcp-service-account`
 gives it access to the bucket.
 
+These values are only in this chart:
+
+| Key | Default | Description |
+|---|---|---|
+| `atelet.extraVolumes` | `[]` | Volumes added to the atelet pod, such as a host file a credential provider reads |
+| `atelet.extraVolumeMounts` | `[]` | Volume mounts added to the atelet container |
+| `podMonitors.enabled` | `false` | Render a PodMonitor that scrapes atelet's `/metrics` |
+| `podMonitors.apiVersion` | `monitoring.coreos.com/v1` | PodMonitor API version; `azmonitoring.coreos.com/v1` for Azure Managed Prometheus |
+
 Object storage is set under `objectStore` instead of `rustfs` and
 `atelet.storageBackend`:
 
