@@ -20,7 +20,7 @@ name: helm-verify
 on:
   pull_request:
   push:
-    branches: [main, release-1.0]
+    branches: [main, release-1.0, release-1.1]
 permissions:
   contents: read
 jobs:
