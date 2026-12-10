@@ -67,6 +67,10 @@ rustfs:
       limits:
         cpu: 500m
         memory: 256Mi
+  # Runs the RustFS pod and the bucket Job only on nodes that have these labels.
+  # On an existing install, the RustFS pod cannot start on a node that cannot
+  # attach its existing volume, for example a node in another zone.
+  nodeSelector: {}
   serviceAccount:
     annotations: {}
     labels: {}
@@ -147,12 +151,16 @@ ateApi:
   # Labels and annotations for the ServiceAccount. Every component with a
   # ServiceAccount takes the same block. For object storage through workload
   # identity, annotate both ateApi and atelet.
+  # Runs the pods only on nodes that have these labels.
+  nodeSelector: {}
   serviceAccount:
     annotations: {}
     labels: {}
 
 ateIdpServer:
   resources: {}
+  # Runs the pods only on nodes that have these labels.
+  nodeSelector: {}
   serviceAccount:
     annotations: {}
     labels: {}
@@ -171,6 +179,8 @@ ateController:
     limits:
       cpu: "1"
       memory: 512Mi
+  # Runs the pods only on nodes that have these labels.
+  nodeSelector: {}
   serviceAccount:
     annotations: {}
     labels: {}
@@ -191,6 +201,8 @@ atenetRouter:
       limits:
         cpu: "2"
         memory: 1Gi
+  # Runs the pods only on nodes that have these labels.
+  nodeSelector: {}
   serviceAccount:
     annotations: {}
     labels: {}
@@ -225,6 +237,8 @@ atenetEgress:
       limits:
         cpu: "2"
         memory: 1Gi
+  # Runs the pods only on nodes that have these labels.
+  nodeSelector: {}
   serviceAccount:
     annotations: {}
     labels: {}
@@ -244,6 +258,8 @@ credentialProvider:
     limits:
       cpu: 500m
       memory: 256Mi
+  # Runs the pods only on nodes that have these labels.
+  nodeSelector: {}
   serviceAccount:
     annotations: {}
     labels: {}

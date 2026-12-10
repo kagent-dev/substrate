@@ -138,6 +138,10 @@ spec:
         {{- with include "substrate.podLabels" $ }}{{- . | nindent 8 }}{{- end }}
     spec:
       serviceAccountName: {{ include "substrate.fullname" (list "atenet-egress" .) }}
+      {{- with .Values.atenetEgress.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       securityContext:
         sysctls:
         - name: net.ipv4.ip_unprivileged_port_start
