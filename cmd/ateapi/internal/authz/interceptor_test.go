@@ -58,7 +58,7 @@ func TestUnaryServerInterceptor_QuickRejectionAndDispatch(t *testing.T) {
 		Kind: principal.KindJWT,
 	})
 
-	interceptor := UnaryServerInterceptor(authorizer)
+	interceptor := UnaryServerInterceptor(authorizer, nil)
 
 	tests := []struct {
 		name        string
@@ -153,7 +153,7 @@ func TestUnaryServerInterceptor_QuickRejectionAndDispatch(t *testing.T) {
 
 func TestUnaryServerInterceptor_MalformedRequestRequiresPrincipalThenFailsClosed(t *testing.T) {
 	authorizer := setupTestAuthorizer(t)
-	interceptor := UnaryServerInterceptor(authorizer)
+	interceptor := UnaryServerInterceptor(authorizer, nil)
 
 	// 1. Unauthenticated caller with empty atespace name -> Unauthenticated
 	_, err := interceptor(context.Background(), &ateapi.GetAtespaceRequest{}, &grpc.UnaryServerInfo{
@@ -221,7 +221,7 @@ func TestUnaryServerInterceptor_UnregisteredAndHandlerAuthorizedRPCs(t *testing.
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			interceptor := UnaryServerInterceptor(nil)
+			interceptor := UnaryServerInterceptor(nil, nil)
 			handlerCalled := false
 			_, err := interceptor(tc.ctx, struct{}{}, &grpc.UnaryServerInfo{FullMethod: tc.fullMethod}, func(context.Context, any) (any, error) {
 				handlerCalled = true
@@ -397,7 +397,7 @@ func TestUnaryServerInterceptor_ActorAndTemplateChecks(t *testing.T) {
 		{"global viewer cannot delete template", "global-viewer", deleteTemplate, codes.PermissionDenied},
 	}
 
-	interceptor := UnaryServerInterceptor(authorizer)
+	interceptor := UnaryServerInterceptor(authorizer, nil)
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			userCtx := principal.InjectContext(ctx, principal.PrincipalInfo{ID: tc.user, Kind: principal.KindJWT})
@@ -483,7 +483,12 @@ func TestUnaryServerInterceptor_LifecycleEgressWorkerAndTagChecks(t *testing.T) 
 		Metadata: &ateapi.ResourceMetadata{Atespace: "team-a", Name: "v1"},
 	}}}
 	deleteTag := rpcCall{ateapi.Control_DeleteTag_FullMethodName, &ateapi.DeleteTagRequest{Tag: tag}}
+	externalVolume := &ateapi.ObjectRef{Atespace: "team-a", Name: "ctx"}
+	getExternalVolume := rpcCall{ateapi.Control_GetExternalVolume_FullMethodName, &ateapi.GetExternalVolumeRequest{ExternalVolume: externalVolume}}
+	listExternalVolumes := rpcCall{ateapi.Control_ListExternalVolumes_FullMethodName, &ateapi.ListExternalVolumesRequest{Atespace: "team-a"}}
+	listAllExternalVolumes := rpcCall{ateapi.Control_ListExternalVolumes_FullMethodName, &ateapi.ListExternalVolumesRequest{}}
 	mintJWT := rpcCall{ateapi.Control_MintActorJwt_FullMethodName, &ateapi.MintActorJwtRequest{Actor: actor}}
+	mintCert := rpcCall{ateapi.Control_MintActorCertificate_FullMethodName, &ateapi.MintActorCertificateRequest{Actor: actor}}
 	// cloneTag creates an actor in atespace from team-a's tag v1, with a
 	// template in that same atespace so only the tag check can differ.
 	cloneTag := func(atespace string, sourceTag *ateapi.ObjectRef) rpcCall {
@@ -586,9 +591,19 @@ func TestUnaryServerInterceptor_LifecycleEgressWorkerAndTagChecks(t *testing.T) 
 		{"editor cannot mint actor JWT", "editor", mintJWT, codes.PermissionDenied},
 		{"global owner cannot mint actor JWT", "global-owner", mintJWT, codes.PermissionDenied},
 		{"bootstrap owner cannot mint actor JWT", "bootstrap-owner", mintJWT, codes.PermissionDenied},
+		{"bootstrap owner cannot mint actor certificate", "bootstrap-owner", mintCert, codes.PermissionDenied},
+
+		// External volumes: viewers read within the owning atespace.
+		{"viewer gets external volume", "viewer", getExternalVolume, codes.OK},
+		{"global viewer gets external volume", "global-viewer", getExternalVolume, codes.OK},
+		{"outsider cannot get external volume", "outsider", getExternalVolume, codes.PermissionDenied},
+		{"viewer lists external volumes", "viewer", listExternalVolumes, codes.OK},
+		{"outsider cannot list external volumes", "outsider", listExternalVolumes, codes.PermissionDenied},
+		{"global viewer lists all external volumes", "global-viewer", listAllExternalVolumes, codes.OK},
+		{"atespace editor cannot list all external volumes", "editor", listAllExternalVolumes, codes.PermissionDenied},
 	}
 
-	interceptor := UnaryServerInterceptor(authorizer)
+	interceptor := UnaryServerInterceptor(authorizer, nil)
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			userCtx := principal.InjectContext(ctx, principal.PrincipalInfo{ID: tc.user, Kind: principal.KindJWT})
@@ -626,8 +641,7 @@ func TestUnaryServerInterceptor_SystemPrincipals(t *testing.T) {
 	authorizer, _, err := New(ctx, pool, fgaServer, nil, SystemPrincipals{
 		ControllerSPIFFEID:       controllerID,
 		EgressGatewaySPIFFEIDs:   []string{egressID},
-		IngressRouterSPIFFEID:    routerID,
-		AteletSPIFFEID:           ateletID,
+		IngressRouterSPIFFEIDs:   []string{routerID},
 		APIServerSidecarSPIFFEID: pluginID,
 	})
 	if err != nil {
@@ -660,6 +674,7 @@ func TestUnaryServerInterceptor_SystemPrincipals(t *testing.T) {
 	markUnavailable := rpcCall{ateapi.Control_MarkWorkerUnavailable_FullMethodName, &ateapi.MarkWorkerUnavailableRequest{Worker: worker}}
 	listAssignments := rpcCall{ateapi.Control_ListWorkerActorAssignments_FullMethodName, &ateapi.ListWorkerActorAssignmentsRequest{Worker: worker}}
 	mintJWT := rpcCall{ateapi.Control_MintActorJwt_FullMethodName, &ateapi.MintActorJwtRequest{Actor: actor}}
+	mintCert := rpcCall{ateapi.Control_MintActorCertificate_FullMethodName, &ateapi.MintActorCertificateRequest{Actor: actor}}
 
 	mtls := func(id string) principal.PrincipalInfo {
 		return principal.PrincipalInfo{ID: id, Kind: principal.KindMTLS}
@@ -697,6 +712,7 @@ func TestUnaryServerInterceptor_SystemPrincipals(t *testing.T) {
 		{"egress gateway lists actors", mtls(egressID), listAllActors, codes.OK},
 		{"egress gateway cannot get worker", mtls(egressID), getWorker, codes.PermissionDenied},
 		{"egress gateway mints actor JWT", mtls(egressID), mintJWT, codes.OK},
+		{"egress gateway mints actor certificate", mtls(egressID), mintCert, codes.OK},
 
 		// atenet-router resumes actors. Both it and atenet-egress list actors
 		// as their ateapi health check.
@@ -709,10 +725,9 @@ func TestUnaryServerInterceptor_SystemPrincipals(t *testing.T) {
 		{"ingress router cannot create worker", mtls(routerID), createWorker, codes.PermissionDenied},
 		{"ingress router cannot mint actor JWT", mtls(routerID), mintJWT, codes.PermissionDenied},
 		{"controller cannot mint actor JWT", mtls(controllerID), mintJWT, codes.PermissionDenied},
+		{"controller cannot mint actor certificate", mtls(controllerID), mintCert, codes.PermissionDenied},
 
-		// atelet reads egress policies for the worker that enforces them, and
-		// nothing else.
-		{"atelet gets egress policy", mtls(ateletID), getEgress, codes.OK},
+		{"atelet cannot get egress policy through OpenFGA", mtls(ateletID), getEgress, codes.PermissionDenied},
 		{"atelet cannot update egress policy", mtls(ateletID), updateEgress, codes.PermissionDenied},
 		{"atelet cannot get actor", mtls(ateletID), getActor, codes.PermissionDenied},
 		{"atelet cannot list actors", mtls(ateletID), listAllActors, codes.PermissionDenied},
@@ -742,7 +757,7 @@ func TestUnaryServerInterceptor_SystemPrincipals(t *testing.T) {
 		{"other mTLS identity cannot create worker", mtls(otherID), createWorker, codes.PermissionDenied},
 	}
 
-	interceptor := UnaryServerInterceptor(authorizer)
+	interceptor := UnaryServerInterceptor(authorizer, nil)
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			userCtx := principal.InjectContext(ctx, tc.principal)

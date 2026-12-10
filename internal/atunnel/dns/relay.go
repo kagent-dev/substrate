@@ -21,6 +21,8 @@ import (
 	"net"
 	"net/netip"
 	"time"
+
+	"go.opentelemetry.io/otel/metric"
 )
 
 const (
@@ -39,15 +41,27 @@ type Relay struct {
 
 	// dialer reaches upstream resolvers from the worker namespace.
 	dialer *net.Dialer
+	// listenPacket opens upstream UDP sockets in the worker namespace.
+	listenPacket func(network, address string) (net.PacketConn, error)
+
+	metrics *metrics
 }
 
 // NewRelay reads nameservers from resolvConfPath and forwards to each on port 53.
-func NewRelay(resolvConfPath string) (*Relay, error) {
+// It reports its metrics on meter.
+func NewRelay(resolvConfPath string, meter metric.Meter) (*Relay, error) {
 	upstreams, err := resolvConfNameservers(resolvConfPath)
 	if err != nil {
 		return nil, err
 	}
-	return NewRelayForUpstreams(upstreams)
+	r, err := NewRelayForUpstreams(upstreams)
+	if err != nil {
+		return nil, err
+	}
+	if r.metrics, err = newMetrics(meter); err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 func normalizeAddr(addr net.Addr) string {
@@ -90,13 +104,14 @@ func NewRelayForUpstreams(upstreams []string) (*Relay, error) {
 	slog.Info("DNS relay configured", slog.Any("upstreams", upstreams))
 
 	return &Relay{
-		upstreams: upstreams,
-		dialer:    &net.Dialer{Timeout: dnsExchangeTimeout},
+		upstreams:    upstreams,
+		dialer:       &net.Dialer{Timeout: dnsExchangeTimeout},
+		listenPacket: net.ListenPacket,
 	}, nil
 }
 
 // serveOn serves DNS on netC's sockets, which the caller has already bound,
 // and dials upstreams with netC's dialer.
 func (r *Relay) serveOn(ctx context.Context, netC *netConn, policy PolicySource) (*Server, error) {
-	return newServer(ctx, &serverConfig{upstreams: r.upstreams, policy: policy}, netC)
+	return newServer(ctx, &serverConfig{upstreams: r.upstreams, policy: policy, metrics: r.metrics}, netC)
 }

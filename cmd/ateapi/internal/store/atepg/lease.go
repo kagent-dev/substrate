@@ -35,6 +35,9 @@ const defaultLeaseTTL = 30 * time.Second
 // one holding many row locks.
 const leaseCleanupBatch = 1000
 
+// leaseQueryTimeout bounds lease queries that ignore the caller's cancellation.
+const leaseQueryTimeout = 5 * time.Second
+
 func (p *Persistence) AcquireLease(ctx context.Context, key string) (*store.Lease, error) {
 	ttl := p.leaseTTL
 	token := uuid.NewString()
@@ -72,7 +75,7 @@ func (p *Persistence) AcquireLease(ctx context.Context, key string) (*store.Leas
 		<-renewalDone
 		dRenewalStop := time.Since(t)
 
-		releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		releaseCtx, releaseCancel := context.WithTimeout(context.Background(), leaseQueryTimeout)
 		defer releaseCancel()
 		t = time.Now()
 		if err := p.releaseLease(releaseCtx, key, token); err != nil {
@@ -86,6 +89,24 @@ func (p *Persistence) AcquireLease(ctx context.Context, key string) (*store.Leas
 	return store.NewLease(leaseCtx, closeFn), nil
 }
 
+// cleanupExpiredLeasesQuery deletes one batch of expired leases via
+// leases_expires_at_idx. It uses statement_timestamp() (STABLE) rather than
+// clock_timestamp() (VOLATILE) because PostgreSQL cannot use a VOLATILE
+// expression as an index condition. ORDER BY expires_at keeps the inner scan
+// on the index when expired rows exceed leaseCleanupBatch. Without it,
+// PostgreSQL falls back to an inner Seq Scan. Materializing the subquery with
+// = ANY(ARRAY(...)) instead of IN avoids a HashAggregate on ctid (which lacks
+// statistics and triggers a Hash Join with an outer Seq Scan) and runs the
+// outer DELETE as a single Tid Scan.
+const cleanupExpiredLeasesQuery = `
+	DELETE FROM leases
+	WHERE ctid = ANY(ARRAY(
+		SELECT ctid FROM leases
+		WHERE expires_at <= statement_timestamp()
+		ORDER BY expires_at
+		LIMIT $1
+		FOR UPDATE SKIP LOCKED))`
+
 // cleanupExpiredLeases deletes expired lease rows and returns how many it
 // removed. Acquisition reclaims an expired row for its own key by itself, so
 // this only keeps rows for keys nobody asks for again from accumulating. It
@@ -98,13 +119,7 @@ func (p *Persistence) AcquireLease(ctx context.Context, key string) (*store.Leas
 func (p *Persistence) cleanupExpiredLeases(ctx context.Context) (int64, error) {
 	var deleted int64
 	for {
-		tag, err := p.watchPool.Exec(ctx, `
-			DELETE FROM leases
-			WHERE key IN (
-				SELECT key FROM leases
-				WHERE expires_at <= clock_timestamp()
-				LIMIT $1
-				FOR UPDATE SKIP LOCKED)`, leaseCleanupBatch)
+		tag, err := p.watchPool.Exec(ctx, cleanupExpiredLeasesQuery, leaseCleanupBatch)
 		if err != nil {
 			return deleted, fmt.Errorf("deleting expired leases: %w", err)
 		}
@@ -116,8 +131,21 @@ func (p *Persistence) cleanupExpiredLeases(ctx context.Context) (int64, error) {
 }
 
 func (p *Persistence) acquireLease(ctx context.Context, key, token string, ttl time.Duration) (bool, error) {
+
+	// The INSERT below runs on queryCtx, check ctx done first.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return false, fmt.Errorf("acquiring lease for %q: %w", key, ctxErr)
+	}
+	// PostgreSQL can still commit the INSERT after a cancel. Wait for it, up
+	// to leaseQueryTimeout past the cancel, and release the row if the caller
+	// is gone.
+	queryCtx, cancelQuery := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelQuery()
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(leaseQueryTimeout, cancelQuery) })
+	defer stop()
+
 	var returnedKey string
-	err := p.pool.QueryRow(ctx, `
+	err := p.pool.QueryRow(queryCtx, `
 		INSERT INTO leases (key, token, expires_at)
 		VALUES ($1, $2, clock_timestamp() + make_interval(secs => $3))
 		ON CONFLICT (key) DO UPDATE
@@ -125,6 +153,15 @@ func (p *Persistence) acquireLease(ctx context.Context, key, token string, ttl t
 		    expires_at = EXCLUDED.expires_at
 		WHERE leases.expires_at <= clock_timestamp()
 		RETURNING key`, key, token, ttl.Seconds()).Scan(&returnedKey)
+
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if err == nil {
+			if releaseErr := p.releaseLease(queryCtx, key, token); releaseErr != nil {
+				slog.WarnContext(ctx, "failed to release PostgreSQL lease of a canceled acquisition, relying on TTL to reclaim it", "key", key, "error", releaseErr)
+			}
+		}
+		return false, fmt.Errorf("acquiring lease for %q: %w", key, ctxErr)
+	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, nil

@@ -18,11 +18,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"testing"
 	"time"
 
 	"go.ate.dev/substrate/api/ateapi/v1"
-	atev1 "go.ate.dev/substrate/api/infra/k8s/ate/v1"
 	"go.ate.dev/substrate/internal/apierror"
 	"go.ate.dev/substrate/internal/ateattr"
 	"go.opentelemetry.io/otel/attribute"
@@ -30,24 +31,20 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 )
 
 // newWorkerCountReader registers ate.workerpool.workers against a local
 // ManualReader-backed provider so tests stay parallel-safe and never touch the
 // global meter provider.
-func newWorkerCountReader(t *testing.T, workers func() ([]*ateapi.Worker, error), listPools func(labels.Selector) ([]*atev1.WorkerPool, error)) *sdkmetric.ManualReader {
+func newWorkerCountReader(t *testing.T, workers func() ([]*ateapi.Worker, error)) *sdkmetric.ManualReader {
 	t.Helper()
 	reader := sdkmetric.NewManualReader()
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	if err := RegisterWorkerCount(mp.Meter("ateapi"), workers, listPools); err != nil {
+	if err := RegisterWorkerCount(mp.Meter("ateapi"), workers); err != nil {
 		t.Fatalf("RegisterWorkerCount: %v", err)
 	}
 	return reader
 }
-
-func noPools(labels.Selector) ([]*atev1.WorkerPool, error) { return nil, nil }
 
 func collectMetric(t *testing.T, reader *sdkmetric.ManualReader, name string) (metricdata.Metrics, bool) {
 	t.Helper()
@@ -93,7 +90,8 @@ func worker(namespace, pool, class string, allocated, capacity int32) *ateapi.Wo
 
 type series struct{ namespace, pool, state, class string }
 
-// seeded adds the zero series ateapi reports for every state of a known pool.
+// seeded adds the zero series ateapi reports for every state of a pool and
+// class once a worker of that class reports in.
 func seeded(m map[series]int64, namespace, pool, class string) map[series]int64 {
 	if m == nil {
 		m = make(map[series]int64)
@@ -139,7 +137,7 @@ func TestWorkerCountTally(t *testing.T) {
 			worker("ns-2", "pool-a", "gvisor", 0, 1),
 		}, nil
 	}
-	reader := newWorkerCountReader(t, workers, noPools)
+	reader := newWorkerCountReader(t, workers)
 
 	m := mustMetric(t, reader, workerpoolWorkersMetric)
 	if m.Unit != "{worker}" {
@@ -154,19 +152,20 @@ func TestWorkerCountTally(t *testing.T) {
 	}
 
 	got := seriesCounts(sum)
-	want := map[series]int64{
-		{"ns-1", "pool-a", ateattr.WorkerStateIdle, "gvisor"}:       2,
-		{"ns-1", "pool-a", ateattr.WorkerStateAtCapacity, "gvisor"}: 1,
-		{"ns-1", "pool-a", ateattr.WorkerStatePartial, "gvisor"}:    1,
-		{"ns-1", "pool-b", ateattr.WorkerStateIdle, "microvm"}:      1,
-		{"ns-2", "pool-a", ateattr.WorkerStateIdle, "gvisor"}:       1,
-	}
+	want := seeded(nil, "ns-1", "pool-a", "gvisor")
+	want = seeded(want, "ns-1", "pool-b", "microvm")
+	want = seeded(want, "ns-2", "pool-a", "gvisor")
+	want[series{"ns-1", "pool-a", ateattr.WorkerStateIdle, "gvisor"}] = 2
+	want[series{"ns-1", "pool-a", ateattr.WorkerStateAtCapacity, "gvisor"}] = 1
+	want[series{"ns-1", "pool-a", ateattr.WorkerStatePartial, "gvisor"}] = 1
+	want[series{"ns-1", "pool-b", ateattr.WorkerStateIdle, "microvm"}] = 1
+	want[series{"ns-2", "pool-a", ateattr.WorkerStateIdle, "gvisor"}] = 1
 	if len(got) != len(want) {
 		t.Fatalf("got %d series, want %d: %v", len(got), len(want), got)
 	}
 	for k, v := range want {
-		if got[k] != v {
-			t.Errorf("series %v = %d, want %d", k, got[k], v)
+		if gv, ok := got[k]; !ok || gv != v {
+			t.Errorf("series %v = %d (present=%v), want %d", k, gv, ok, v)
 		}
 	}
 }
@@ -177,7 +176,7 @@ func TestWorkerCountSkipsWhenCacheNotReady(t *testing.T) {
 	notReady := func() ([]*ateapi.Worker, error) {
 		return nil, context.DeadlineExceeded
 	}
-	reader := newWorkerCountReader(t, notReady, noPools)
+	reader := newWorkerCountReader(t, notReady)
 
 	if _, ok := collectMetric(t, reader, workerpoolWorkersMetric); ok {
 		t.Errorf("%s was collected, want no datapoints while cache not ready", workerpoolWorkersMetric)
@@ -411,32 +410,18 @@ func TestSchedulerAssignmentShapeAndOutcomes(t *testing.T) {
 	}
 }
 
-func workerPool(namespace, name string, class atev1.SandboxClass) *atev1.WorkerPool {
-	return &atev1.WorkerPool{
-		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
-		Spec:       atev1.WorkerPoolSpec{SandboxClasses: []atev1.WorkerPoolSandboxClass{{Name: class}}},
-	}
-}
-
-// TestWorkerCountSeedsZeroForKnownPools covers the saturation cases: a pool whose
-// only state has no workers, and a pool with no workers at all, both report 0
-// rather than an absent series. Empty pool class defaults to gvisor.
-func TestWorkerCountSeedsZeroForKnownPools(t *testing.T) {
-	pools := func(labels.Selector) ([]*atev1.WorkerPool, error) {
-		return []*atev1.WorkerPool{
-			workerPool("ns-1", "pool-a", ""),
-			workerPool("ns-2", "pool-a", atev1.SandboxClassMicroVM),
-		}, nil
-	}
+// TestWorkerCountSeedsZeroForPoolsWithWorkers covers the saturation case: a pool whose
+// only worker is at_capacity still reports 0 for idle, partial, and
+// unschedulable, so an idle==0 alert fires.
+func TestWorkerCountSeedsZeroForPoolsWithWorkers(t *testing.T) {
 	workers := func() ([]*ateapi.Worker, error) {
 		return []*ateapi.Worker{worker("ns-1", "pool-a", "gvisor", 1, 1)}, nil
 	}
-	reader := newWorkerCountReader(t, workers, pools)
+	reader := newWorkerCountReader(t, workers)
 
 	sum := mustMetric(t, reader, workerpoolWorkersMetric).Data.(metricdata.Sum[int64])
 	got := seriesCounts(sum)
 	want := seeded(nil, "ns-1", "pool-a", "gvisor")
-	want = seeded(want, "ns-2", "pool-a", "microvm")
 	want[series{"ns-1", "pool-a", ateattr.WorkerStateAtCapacity, "gvisor"}] = 1
 	if len(got) != len(want) {
 		t.Fatalf("got %d series, want %d: %v", len(got), len(want), got)
@@ -448,57 +433,50 @@ func TestWorkerCountSeedsZeroForKnownPools(t *testing.T) {
 	}
 }
 
-// TestWorkerCountEmptyClassWorker covers the workers that have not yet
-// reported default_runtime via RegisterWorker. They report as unknown, not as
-// an empty-string class, and not as capacity of the pool they name: the
-// scheduler puts no actor on them, thus the pool's own series stays at 0 and
-// an idle==0 alert on it still fires.
+// TestWorkerCountEmptyClassWorker covers the workers whose process has not yet
+// reported a class with SetWorkerSandboxRuntimes. They count under unknown and
+// seed no zero series: the scheduler puts no actor on them, so the pool has no
+// series for its class until a worker reports one.
 func TestWorkerCountEmptyClassWorker(t *testing.T) {
-	const (
-		gvisor  = string(atev1.SandboxClassGvisor)
-		microvm = string(atev1.SandboxClassMicroVM)
-	)
 	tests := []struct {
 		name    string
-		pools   []*atev1.WorkerPool
 		workers []*ateapi.Worker
 		want    map[series]int64
 	}{
 		{
-			name:  "gvisor pool",
-			pools: []*atev1.WorkerPool{workerPool("ns-1", "pool-empty", "")},
+			// Three workers, one series. No gvisor series exists, so a plain
+			// idle==0 alert on gvisor does not fire for this pool.
+			name: "only workers without a class",
 			workers: []*ateapi.Worker{
 				worker("ns-1", "pool-empty", "", 0, 1),
 				worker("ns-1", "pool-empty", "", 0, 1),
 				worker("ns-1", "pool-empty", "", 0, 1),
 			},
-			want: withCount(seeded(nil, "ns-1", "pool-empty", gvisor),
-				series{"ns-1", "pool-empty", ateattr.WorkerStateIdle, ateattr.SandboxClassUnknown}, 3),
-		},
-		{
-			// No gvisor series shows for a pool that runs no gvisor.
-			name:    "microvm pool",
-			pools:   []*atev1.WorkerPool{workerPool("ns-1", "pool-micro", atev1.SandboxClassMicroVM)},
-			workers: []*ateapi.Worker{worker("ns-1", "pool-micro", "", 0, 1)},
-			want: withCount(seeded(nil, "ns-1", "pool-micro", microvm),
-				series{"ns-1", "pool-micro", ateattr.WorkerStateIdle, ateattr.SandboxClassUnknown}, 1),
-		},
-		{
-			// A worker that matches no pool has no class to fall back to.
-			name:    "orphan worker",
-			pools:   nil,
-			workers: []*ateapi.Worker{worker("ns-1", "pool-orphan", "", 0, 1)},
 			want: map[series]int64{
-				{"ns-1", "pool-orphan", ateattr.WorkerStateIdle, ateattr.SandboxClassUnknown}: 1,
+				{"ns-1", "pool-empty", ateattr.WorkerStateIdle, ateattr.SandboxClassUnknown}: 3,
 			},
+		},
+		{
+			// The worker with a class seeds the gvisor series; the ones
+			// without stay under unknown and do not count as gvisor capacity.
+			name: "workers with and without a class",
+			workers: []*ateapi.Worker{
+				worker("ns-1", "pool-mixed", "gvisor", 1, 1),
+				worker("ns-1", "pool-mixed", "", 0, 1),
+				worker("ns-1", "pool-mixed", "", 0, 1),
+				worker("ns-1", "pool-mixed", "", 0, 1),
+			},
+			want: withCount(
+				withCount(seeded(nil, "ns-1", "pool-mixed", "gvisor"),
+					series{"ns-1", "pool-mixed", ateattr.WorkerStateAtCapacity, "gvisor"}, 1),
+				series{"ns-1", "pool-mixed", ateattr.WorkerStateIdle, ateattr.SandboxClassUnknown}, 3),
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			pools := func(labels.Selector) ([]*atev1.WorkerPool, error) { return tt.pools, nil }
 			workers := func() ([]*ateapi.Worker, error) { return tt.workers, nil }
-			reader := newWorkerCountReader(t, workers, pools)
+			reader := newWorkerCountReader(t, workers)
 
 			sum := mustMetric(t, reader, workerpoolWorkersMetric).Data.(metricdata.Sum[int64])
 			got := seriesCounts(sum)
@@ -559,10 +537,7 @@ func TestWorkerCountSumsToPool(t *testing.T) {
 		draining,
 		unreported,
 	}
-	pools := func(labels.Selector) ([]*atev1.WorkerPool, error) {
-		return []*atev1.WorkerPool{workerPool("ns-1", "pool-a", "")}, nil
-	}
-	reader := newWorkerCountReader(t, func() ([]*ateapi.Worker, error) { return ws, nil }, pools)
+	reader := newWorkerCountReader(t, func() ([]*ateapi.Worker, error) { return ws, nil })
 
 	got := seriesCounts(mustMetric(t, reader, workerpoolWorkersMetric).Data.(metricdata.Sum[int64]))
 	want := seeded(nil, "ns-1", "pool-a", "gvisor")
@@ -582,5 +557,288 @@ func TestWorkerCountSumsToPool(t *testing.T) {
 	}
 	if total != int64(len(ws)) {
 		t.Errorf("sum over states = %d, want pool size %d", total, len(ws))
+	}
+}
+
+const (
+	testWorkerName = "0b6c1f6e-6d0a-4c43-9a43-8f4a2b0e7d11"
+	testWorkerPod  = "pool-a-7c9d8"
+	testWorkerNode = "node-1"
+)
+
+// resourceWorker builds a worker of ns-1/pool-a that has registered as gvisor,
+// so only state, capacity and allocated decide which series it has.
+func resourceWorker(state ateapi.WorkerState, capacity, allocated *ateapi.WorkerResources) *ateapi.Worker {
+	return &ateapi.Worker{
+		Metadata:        &ateapi.ResourceMetadata{Name: testWorkerName},
+		WorkerNamespace: "ns-1",
+		WorkerPool:      "pool-a",
+		WorkerPod:       testWorkerPod,
+		NodeName:        testWorkerNode,
+		Status: &ateapi.WorkerStatus{
+			State:           state,
+			Capacity:        capacity,
+			Allocated:       allocated,
+			RegisteredEpoch: 1,
+			SandboxClasses:  []*ateapi.WorkerSandboxClass{{SandboxClass: "gvisor"}},
+		},
+	}
+}
+
+func newWorkerResourcesReader(t *testing.T, workers func() ([]*ateapi.Worker, error)) *sdkmetric.ManualReader {
+	t.Helper()
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	if err := RegisterWorkerResources(mp.Meter("ateapi"), workers); err != nil {
+		t.Fatalf("RegisterWorkerResources: %v", err)
+	}
+	return reader
+}
+
+var workerResourceMetrics = []string{
+	workerCPUCapacityMetric,
+	workerCPUAllocatedMetric,
+	workerMemoryCapacityMetric,
+	workerMemoryAllocatedMetric,
+	workerActorCapacityMetric,
+	workerActorAllocatedMetric,
+}
+
+// workerResourceValues returns metric name -> worker name -> value for every
+// per-worker resource series.
+func workerResourceValues(t *testing.T, reader *sdkmetric.ManualReader) map[string]map[string]float64 {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	got := make(map[string]map[string]float64)
+	add := func(metricName string, attrs attribute.Set, v float64) {
+		worker, _ := attrs.Value(ateattr.WorkerNameKey)
+		if got[metricName] == nil {
+			got[metricName] = make(map[string]float64)
+		}
+		got[metricName][worker.AsString()] = v
+	}
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			switch data := m.Data.(type) {
+			case metricdata.Sum[float64]:
+				for _, dp := range data.DataPoints {
+					add(m.Name, dp.Attributes, dp.Value)
+				}
+			case metricdata.Sum[int64]:
+				for _, dp := range data.DataPoints {
+					add(m.Name, dp.Attributes, float64(dp.Value))
+				}
+			default:
+				t.Fatalf("%s data type = %T, want a Sum", m.Name, m.Data)
+			}
+		}
+	}
+	return got
+}
+
+func TestWorkerResourceSeries(t *testing.T) {
+	const gib = int64(1) << 30
+	full := &ateapi.WorkerResources{CpuMillicores: 2500, MemoryBytes: 4 * gib, Actors: 10}
+	booked := &ateapi.WorkerResources{CpuMillicores: 500, MemoryBytes: gib, Actors: 2}
+	// Every worker reports allocated, so a worker with nothing booked has
+	// these series at 0 rather than none.
+	emptyAllocated := map[string]float64{
+		workerCPUAllocatedMetric:    0,
+		workerMemoryAllocatedMetric: 0,
+		workerActorAllocatedMetric:  0,
+	}
+	with := func(base map[string]float64, extra map[string]float64) map[string]float64 {
+		out := maps.Clone(base)
+		maps.Copy(out, extra)
+		return out
+	}
+	tests := []struct {
+		name   string
+		worker *ateapi.Worker
+		want   map[string]float64
+	}{
+		{
+			name:   "placeable worker reports both sides, cpu in cores",
+			worker: resourceWorker(ateapi.WorkerState_WORKER_STATE_ACTIVE, full, booked),
+			want: map[string]float64{
+				workerCPUCapacityMetric:     2.5,
+				workerCPUAllocatedMetric:    0.5,
+				workerMemoryCapacityMetric:  float64(4 * gib),
+				workerMemoryAllocatedMetric: float64(gib),
+				workerActorCapacityMetric:   10,
+				workerActorAllocatedMetric:  2,
+			},
+		},
+		{
+			// The ratio of allocated to capacity must read 0, not be missing.
+			name:   "empty placeable worker reports allocated as 0",
+			worker: resourceWorker(ateapi.WorkerState_WORKER_STATE_ACTIVE, full, nil),
+			want: with(emptyAllocated, map[string]float64{
+				workerCPUCapacityMetric:    2.5,
+				workerMemoryCapacityMetric: float64(4 * gib),
+				workerActorCapacityMetric:  10,
+			}),
+		},
+		{
+			// A capacity of 0 is a resource the worker did not report. A 0
+			// series would read as a full worker.
+			name:   "unreported resource has no capacity series",
+			worker: resourceWorker(ateapi.WorkerState_WORKER_STATE_ACTIVE, &ateapi.WorkerResources{Actors: 10}, nil),
+			want:   with(emptyAllocated, map[string]float64{workerActorCapacityMetric: 10}),
+		},
+		{
+			// checkRoom places nothing on a worker with no actor slots, so its
+			// CPU and memory are not room either.
+			name: "worker without actor slots has no capacity",
+			worker: resourceWorker(ateapi.WorkerState_WORKER_STATE_ACTIVE,
+				&ateapi.WorkerResources{CpuMillicores: 2500, MemoryBytes: 4 * gib}, nil),
+			want: emptyAllocated,
+		},
+		{
+			// Allocated can exceed capacity after the capacity shrinks.
+			name: "allocated above capacity is reported as is",
+			worker: resourceWorker(ateapi.WorkerState_WORKER_STATE_ACTIVE,
+				&ateapi.WorkerResources{Actors: 2}, &ateapi.WorkerResources{Actors: 5}),
+			want: with(emptyAllocated, map[string]float64{
+				workerActorCapacityMetric:  2,
+				workerActorAllocatedMetric: 5,
+			}),
+		},
+		{
+			name:   "draining worker keeps its bookings and loses its capacity",
+			worker: resourceWorker(ateapi.WorkerState_WORKER_STATE_DRAINING, full, booked),
+			want: map[string]float64{
+				workerCPUAllocatedMetric:    0.5,
+				workerMemoryAllocatedMetric: float64(gib),
+				workerActorAllocatedMetric:  2,
+			},
+		},
+		{
+			// The series must drop to 0, not vanish, or the backend keeps the
+			// last bookings for its lookback window.
+			name:   "emptied draining worker reports allocated as 0",
+			worker: resourceWorker(ateapi.WorkerState_WORKER_STATE_DRAINING, full, nil),
+			want:   emptyAllocated,
+		},
+		{
+			name:   "unavailable worker has no capacity",
+			worker: resourceWorker(ateapi.WorkerState_WORKER_STATE_UNAVAILABLE, full, nil),
+			want:   emptyAllocated,
+		},
+		{
+			// An ACTIVE worker whose new process has not reported its runtimes
+			// takes no actor, so it must not read as free room.
+			name: "unregistered active worker has no capacity",
+			worker: func() *ateapi.Worker {
+				w := resourceWorker(ateapi.WorkerState_WORKER_STATE_ACTIVE, full, &ateapi.WorkerResources{Actors: 1})
+				w.Status.RegisteredEpoch = 0
+				return w
+			}(),
+			want: with(emptyAllocated, map[string]float64{workerActorAllocatedMetric: 1}),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := newWorkerResourcesReader(t, func() ([]*ateapi.Worker, error) {
+				return []*ateapi.Worker{tt.worker}, nil
+			})
+			got := workerResourceValues(t, reader)
+			for _, name := range workerResourceMetrics {
+				gv, ok := got[name][testWorkerName]
+				wv, want := tt.want[name]
+				switch {
+				case ok != want:
+					t.Errorf("%s present = %v, want %v", name, ok, want)
+				case ok && gv != wv:
+					t.Errorf("%s = %v, want %v", name, gv, wv)
+				}
+			}
+		})
+	}
+}
+
+// TestWorkerResourceShape pins the units, the instrument kind and the labels,
+// and checks that two workers of one pool stay two series.
+func TestWorkerResourceShape(t *testing.T) {
+	first := resourceWorker(ateapi.WorkerState_WORKER_STATE_ACTIVE,
+		&ateapi.WorkerResources{CpuMillicores: 1000, MemoryBytes: 1 << 30, Actors: 4}, nil)
+	second := resourceWorker(ateapi.WorkerState_WORKER_STATE_ACTIVE,
+		&ateapi.WorkerResources{CpuMillicores: 1000, MemoryBytes: 1 << 30, Actors: 4}, nil)
+	second.Metadata.Name = "second"
+	reader := newWorkerResourcesReader(t, func() ([]*ateapi.Worker, error) {
+		return []*ateapi.Worker{first, second}, nil
+	})
+
+	units := map[string]string{
+		workerCPUCapacityMetric:     "{cpu}",
+		workerCPUAllocatedMetric:    "{cpu}",
+		workerMemoryCapacityMetric:  "By",
+		workerMemoryAllocatedMetric: "By",
+		workerActorCapacityMetric:   "{actor}",
+		workerActorAllocatedMetric:  "{actor}",
+	}
+	wantAttrs := attribute.NewSet(
+		ateattr.WorkerNameKey.String(testWorkerName),
+		ateattr.K8sPodNameKey.String(testWorkerPod),
+		ateattr.K8sNodeNameKey.String(testWorkerNode),
+		ateattr.WorkerPoolNamespaceKey.String("ns-1"),
+		ateattr.WorkerPoolNameKey.String("pool-a"),
+		ateattr.SandboxClassKey.String("gvisor"),
+	)
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	seen := make(map[string]bool)
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			seen[m.Name] = true
+			if want := units[m.Name]; m.Unit != want {
+				t.Errorf("%s unit = %q, want %q", m.Name, m.Unit, want)
+			}
+			var monotonic bool
+			var attrs []attribute.Set
+			switch data := m.Data.(type) {
+			case metricdata.Sum[float64]:
+				monotonic = data.IsMonotonic
+				for _, dp := range data.DataPoints {
+					attrs = append(attrs, dp.Attributes)
+				}
+			case metricdata.Sum[int64]:
+				monotonic = data.IsMonotonic
+				for _, dp := range data.DataPoints {
+					attrs = append(attrs, dp.Attributes)
+				}
+			default:
+				t.Fatalf("%s data type = %T, want a Sum", m.Name, m.Data)
+			}
+			if monotonic {
+				t.Errorf("%s IsMonotonic = true, want an updowncounter", m.Name)
+			}
+			if len(attrs) != 2 {
+				t.Fatalf("%s has %d series, want one per worker", m.Name, len(attrs))
+			}
+			if !slices.ContainsFunc(attrs, func(s attribute.Set) bool { return s.Equals(&wantAttrs) }) {
+				t.Errorf("%s has no series with %v, got %v", m.Name, wantAttrs.Encoded(attribute.DefaultEncoder()), attrs)
+			}
+		}
+	}
+	for _, name := range workerResourceMetrics {
+		if !seen[name] {
+			t.Errorf("%s not collected", name)
+		}
+	}
+}
+
+func TestWorkerResourcesSkipWhenCacheNotReady(t *testing.T) {
+	reader := newWorkerResourcesReader(t, func() ([]*ateapi.Worker, error) {
+		return nil, context.DeadlineExceeded
+	})
+	if got := workerResourceValues(t, reader); len(got) != 0 {
+		t.Errorf("collected %v, want no series while the cache is not ready", got)
 	}
 }

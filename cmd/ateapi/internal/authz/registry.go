@@ -88,6 +88,20 @@ func onWorker(relation, name string, fldPath *field.Path) ([]check, field.ErrorL
 	return []check{{relation: relation, object: WorkerObject(name)}}, nil
 }
 
+func onCSIDriver(relation, name string, fldPath *field.Path) ([]check, field.ErrorList) {
+	if errs := validateName(name, fldPath); len(errs) > 0 {
+		return nil, errs
+	}
+	return []check{{relation: relation, object: CSIDriverObject(name)}}, nil
+}
+
+func onExternalVolumeClass(relation, name string, fldPath *field.Path) ([]check, field.ErrorList) {
+	if errs := validateName(name, fldPath); len(errs) > 0 {
+		return nil, errs
+	}
+	return []check{{relation: relation, object: ExternalVolumeClassObject(name)}}, nil
+}
+
 // resourceRef identifies an atespaced resource. Both *ateapi.ObjectRef and
 // *ateapi.ResourceMetadata satisfy it, including as nil pointers.
 type resourceRef interface {
@@ -123,6 +137,13 @@ func onTag(relation string, ref resourceRef, fldPath *field.Path) ([]check, fiel
 	return []check{{relation: relation, object: TagObject(ref.GetAtespace(), ref.GetName())}}, nil
 }
 
+func onExternalVolume(relation string, ref resourceRef, fldPath *field.Path) ([]check, field.ErrorList) {
+	if errs := validateRef(ref, fldPath); len(errs) > 0 {
+		return nil, errs
+	}
+	return []check{{relation: relation, object: ExternalVolumeObject(ref.GetAtespace(), ref.GetName())}}, nil
+}
+
 // onSourceTag checks can_use_tag on the tag an actor is created from, if the
 // request names one.
 func onSourceTag(ref *ateapi.ObjectRef, fldPath *field.Path) ([]check, field.ErrorList) {
@@ -147,10 +168,28 @@ type rpcRule struct {
 	// authorizedInHandler, when set, says how the RPC's handler authorizes
 	// the caller; the interceptor passes such RPCs through unchecked.
 	authorizedInHandler string
+	// actor, set by actorRule, returns the Actor the request names.
+	actor actorExtractor
+	// ateletByNode, set by ateletOnNode, lets atelet call the RPC for the
+	// Actor hosted on atelet's own node, in place of extract's checks.
+	ateletByNode bool
 }
 
 func rule(extract checkExtractor) rpcRule {
 	return rpcRule{extract: extract}
+}
+
+// actorRule checks relation on the Actor that actorFor names in the request at
+// fldPath. extract and actor come from the same actorFor and fldPath.
+func actorRule[T any](relation string, fldPath *field.Path, actorFor func(T) resourceRef) rpcRule {
+	return rpcRule{
+		extract: checksOf(func(r T) ([]check, field.ErrorList) {
+			return onActor(relation, actorFor(r), fldPath)
+		}),
+		actor: actorOf(func(r T) (resourceRef, *field.Path) {
+			return actorFor(r), fldPath
+		}),
+	}
 }
 
 // inHandler registers an RPC whose handler authorizes the caller, as how
@@ -252,9 +291,12 @@ var defaultRPCPermissions = map[string]rpcRule{
 	})),
 
 	// Actor egress policies.
-	ateapi.Control_GetActorEgressPolicy_FullMethodName: rule(checksOf(func(r *ateapi.GetActorEgressPolicyRequest) ([]check, field.ErrorList) {
-		return onActor(RelationCanGetEgressPolicy, r.GetActor(), field.NewPath("actor"))
-	})),
+	//
+	// atelet reads the egress policy of an Actor on its node, for the worker
+	// that enforces it.
+	ateapi.Control_GetActorEgressPolicy_FullMethodName: actorRule(RelationCanGetEgressPolicy, field.NewPath("actor"), func(r *ateapi.GetActorEgressPolicyRequest) resourceRef {
+		return r.GetActor()
+	}).ateletOnNode(),
 	ateapi.Control_CreateActorEgressPolicy_FullMethodName: rule(checksOf(func(r *ateapi.CreateActorEgressPolicyRequest) ([]check, field.ErrorList) {
 		return onActor(RelationCanCreateEgressPolicy, r.GetActor(), field.NewPath("actor"))
 	})),
@@ -294,9 +336,42 @@ var defaultRPCPermissions = map[string]rpcRule{
 		return onWorker(RelationCanListActorAssignments, r.GetWorker().GetName(), field.NewPath("worker", "name"))
 	})),
 
+	// CSI drivers. Global-scoped like workers.
+	ateapi.Control_CreateCsiDriver_FullMethodName: rule(checksOf(func(*ateapi.CreateCsiDriverRequest) ([]check, field.ErrorList) {
+		return onGlobal(RelationCanCreateCSIDriver)
+	})),
+	ateapi.Control_ListCsiDrivers_FullMethodName: rule(checksOf(func(*ateapi.ListCsiDriversRequest) ([]check, field.ErrorList) {
+		return onGlobal(RelationCanListCSIDrivers)
+	})),
+	ateapi.Control_GetCsiDriver_FullMethodName: rule(checksOf(func(r *ateapi.GetCsiDriverRequest) ([]check, field.ErrorList) {
+		return onCSIDriver(RelationCanGet, r.GetCsiDriver().GetName(), field.NewPath("csi_driver", "name"))
+	})),
+	ateapi.Control_UpdateCsiDriver_FullMethodName: rule(checksOf(func(r *ateapi.UpdateCsiDriverRequest) ([]check, field.ErrorList) {
+		return onCSIDriver(RelationCanUpdate, r.GetCsiDriver().GetMetadata().GetName(), field.NewPath("csi_driver", "metadata", "name"))
+	})),
+	ateapi.Control_DeleteCsiDriver_FullMethodName: rule(checksOf(func(r *ateapi.DeleteCsiDriverRequest) ([]check, field.ErrorList) {
+		return onCSIDriver(RelationCanDelete, r.GetCsiDriver().GetName(), field.NewPath("csi_driver", "name"))
+	})),
+	// External volume classes. Global-scoped like workers.
+	ateapi.Control_CreateExternalVolumeClass_FullMethodName: rule(checksOf(func(*ateapi.CreateExternalVolumeClassRequest) ([]check, field.ErrorList) {
+		return onGlobal(RelationCanCreateExternalVolumeClass)
+	})),
+	ateapi.Control_ListExternalVolumeClasses_FullMethodName: rule(checksOf(func(*ateapi.ListExternalVolumeClassesRequest) ([]check, field.ErrorList) {
+		return onGlobal(RelationCanListExternalVolumeClasses)
+	})),
+	ateapi.Control_GetExternalVolumeClass_FullMethodName: rule(checksOf(func(r *ateapi.GetExternalVolumeClassRequest) ([]check, field.ErrorList) {
+		return onExternalVolumeClass(RelationCanGet, r.GetExternalVolumeClass().GetName(), field.NewPath("external_volume_class", "name"))
+	})),
+	ateapi.Control_DeleteExternalVolumeClass_FullMethodName: rule(checksOf(func(r *ateapi.DeleteExternalVolumeClassRequest) ([]check, field.ErrorList) {
+		return onExternalVolumeClass(RelationCanDelete, r.GetExternalVolumeClass().GetName(), field.NewPath("external_volume_class", "name"))
+	})),
+
 	// Actor identity credentials.
 	ateapi.Control_MintActorJwt_FullMethodName: rule(checksOf(func(r *ateapi.MintActorJwtRequest) ([]check, field.ErrorList) {
 		return onActor(RelationCanMintActorJWT, r.GetActor(), field.NewPath("actor"))
+	})),
+	ateapi.Control_MintActorCertificate_FullMethodName: rule(checksOf(func(r *ateapi.MintActorCertificateRequest) ([]check, field.ErrorList) {
+		return onActor(RelationCanMintActorCertificate, r.GetActor(), field.NewPath("actor"))
 	})),
 
 	// Tags. CreateTag stores the tag in its source actor's atespace, so that is
@@ -319,6 +394,14 @@ var defaultRPCPermissions = map[string]rpcRule{
 	})),
 	ateapi.Control_DeleteTag_FullMethodName: rule(checksOf(func(r *ateapi.DeleteTagRequest) ([]check, field.ErrorList) {
 		return onTag(RelationCanDelete, r.GetTag(), field.NewPath("tag"))
+	})),
+
+	// External volumes are read-only: atespace viewers get and list.
+	ateapi.Control_GetExternalVolume_FullMethodName: rule(checksOf(func(r *ateapi.GetExternalVolumeRequest) ([]check, field.ErrorList) {
+		return onExternalVolume(RelationCanGet, r.GetExternalVolume(), field.NewPath("external_volume"))
+	})),
+	ateapi.Control_ListExternalVolumes_FullMethodName: rule(checksOf(func(r *ateapi.ListExternalVolumesRequest) ([]check, field.ErrorList) {
+		return onAtespaceOrGlobal(RelationCanListExternalVolumes, r.GetAtespace(), field.NewPath("atespace"))
 	})),
 
 	// WorkerService is served only to atelet, which each handler

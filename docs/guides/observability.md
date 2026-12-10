@@ -24,13 +24,17 @@ To make underlying infrastructure transitions transparent, Agent Substrate estab
 
 Currently, Agent Substrate automatically wraps container output and injects these metadata labels into **container logs**. For metrics and distributed tracing, Agent Substrate provides foundational system telemetry and head-sampled request tracing (10% by default, 1% at the router), with roadmap plans to fully integrate actor-level correlation.
 
-`ate.*` is reserved for Substrate. An actor's own log lines pass through untouched except for keys in that namespace, which are dropped before the record is written, so nothing a workload emits can be read as platform-issued attribution.
+`ate.*` is reserved for Substrate on every container log record. The forwarder drops actor-supplied keys in that namespace from the top level and label groups of structured records. Plain-text log content stays inside the `message` field.
 
 ---
 
 ## 1. Logging
 
 Agent Substrate captures container standard output/error, wraps them into structured JSON log entries, and injects the `ate.*` metadata labels.
+
+The forwarder preserves structured JSON log lines of at most 32 KiB, subject to the metadata rules above. It splits longer lines into plain-text `message` chunks of at most 32 KiB before JSON encoding. Each chunk carries the container's identity labels, and chunk boundaries preserve valid UTF-8 characters. The top-level field `ate.log.partial` is `true` on each non-final chunk. The final chunk omits the field. Structured fields such as severity and trace IDs remain text inside the chunks. The size limit bounds the worker's log buffering and leaves room for JSON escaping and metadata.
+
+On microVM, each container record also carries the top-level field `log.iostream` with the value `stdout` or `stderr`. When reading a worker's output, consumers can group chunks by `ate.actor.uid`, `ate.actor.container.name`, and `log.iostream`. On gVisor, stdout and stderr share a pipe, so the field is absent. The forwarder ignores actor-supplied top-level `log.iostream` values.
 
 ### Active Actor Inspection via CLI
 For quick, on-demand debugging of an active actor, use the Agent Substrate CLI:
@@ -141,7 +145,7 @@ resource.labels.pod_name="counter-c995fdf4c-m7d96"
 
 Substrate-emitted records carry top-level `trace_id`, `span_id`, and `trace_flags` in lowercase hex, the names the [OpenTelemetry spec](https://opentelemetry.io/docs/specs/otel/compatibility/logging_trace_context/) fixes for non-OTLP log formats. That covers component logs (every `slog.*Context` call, via [`internal/contextlogging`](../../internal/contextlogging)) and the synthetic actor lifecycle records, so a suspend or resume log line joins the RPC that drove it.
 
-An actor's **own** lines carry trace context only if the actor emits these fields itself, in which case they pass through unchanged. Substrate cannot supply them: one forwarder goroutine covers a container's whole output stream and cannot tell which request produced a given line. Per-line correlation for actor logs arrives with the actor telemetry relay ([#853](https://github.com/agent-substrate/substrate/issues/853)), where the actor's own SDK carries the context.
+An actor's **own** lines carry trace context only if the actor emits these fields itself in a JSON line of at most 32 KiB, in which case they pass through unchanged. Longer lines become plain-text chunks and lose structured trace correlation. Substrate cannot supply trace context: one forwarder goroutine covers a whole container stream and cannot tell which request produced a given line. Per-line correlation for actor logs arrives with the actor telemetry relay ([#853](https://github.com/agent-substrate/substrate/issues/853)), where the actor's own SDK carries the context.
 
 ---
 
@@ -212,7 +216,18 @@ ateworker-gvisor's `Sandbox has no processes left while the actor is hosted` is 
  "ate.sandbox.oom_kills":3}
 ```
 
-The actor still reports `RUNNING` after this record; nothing moves it to `CRASHED` yet ([#2211](https://github.com/agent-substrate/substrate/issues/2211)). It does not fire when an application container exits while the sentry is still up, or during a checkpoint or terminate. The count covers the life of the cgroup leaf, so a leaf left behind by an earlier activation of the same actor carries its count forward.
+The actor still reports `RUNNING` after this record; nothing moves it to `CRASHED` yet ([#2211](https://github.com/agent-substrate/substrate/issues/2211)). It does not fire when an application container exits while the sentry is still up (see `Actor container exited` below), or during a checkpoint or terminate. The count covers the life of the cgroup leaf, so a leaf left behind by an earlier activation of the same actor carries its count forward.
+
+`Actor container exited` is a WARN that ateworker-gvisor and ateworker-microvm write when an application container exits while its sandbox stays up. It is in the actor's log, so `kubectl ate logs` shows it by default and with `--source=lifecycle`:
+
+```json
+{"time":"…","level":"WARN","message":"Actor container exited",
+ "labels":{"ate.atespace":"ate-demo-counter","ate.actor.name":"counter-1","ate.actor.uid":"8f2a…",
+  "ate.template.atespace":"ate-demo-counter","ate.template.name":"counter"},
+ "ate.actor.exited_container.name":"counter","process.exit.code":137}
+```
+
+The record is a WARN for each exit code, also for 0: the template does not say if a container is expected to finish. `process.exit.code` is the value that the runtime returned: `runsc wait` on gVisor, the guest agent on a microVM. On gVisor it is absent if runsc gave none. Select the record by `ate.actor.exited_container.name`. A container can write a top-level key outside `ate.*` in its own lines, so it can write the same message and a `process.exit.code`. ateworker removes each `ate.*` key that a container writes, so only ateworker can write `ate.actor.exited_container.name`. A sandbox that dies gives no such record: `Sandbox died` or `Micro-VM died` covers it. The record does not change the actor's state. ateworker-gvisor writes no record for a container that closed its own stdout and stderr, or for an exit during a terminate or a checkpoint that succeeds. ateworker-microvm writes the record in those cases if the guest agent reports the exit before the stop. An exit in the last milliseconds before a suspend can give its record at the next restore, or no record. ateworker-microvm also writes the record for an exit during a boot or a restore that then fails, and ateworker-gvisor does not. A microVM that is restored from a snapshot gives no second record for a container that exited before the snapshot, which includes an actor made from a template's snapshot. Neither worker writes a record for an exit of a process that is not the container's first process, or for an exit after the worker starts its shutdown.
 
 #### The same records over OTLP
 
@@ -261,7 +276,7 @@ The stdout record carries the same flat `ate.*` keys as the OTLP event, dated wh
 jsonPayload.msg="Actor usage sampled" AND jsonPayload."ate.actor.uid"="8f2a…"
 ```
 
-* **The measurements** follow [the rules above](#the-same-records-over-otlp): absent while the actor is pending, CPU in seconds since the activation began, memory usage and working set absolute. An activation that ends any other way, as by a crash, has no `final` record, so take the highest CPU per epoch rather than wait for one. The `final` reading is taken just before the teardown, bounded on a microVM to 10ms. When it fails or times out, the `final` record repeats the newest measured sample, dated when that sample was read, or is pending when none was measured.
+* **The measurements** follow [the rules above](#the-same-records-over-otlp): absent while the actor is pending, CPU in seconds since the activation began, memory usage and working set absolute. An activation whose sandbox dies on its own still gets a `final` record when the ateworker tears it down: on gVisor its CPU and memory peak are read after the death and its memory usage and working set are absent, since the memory went with the processes, and on a microVM the newest sample stands in. An activation that ends any other way, as by a lost worker, has no `final` record, so take the highest CPU per epoch rather than wait for one. The `final` reading is taken just before the teardown, bounded on a microVM to 10ms. When it fails or times out, the `final` record repeats the newest measured sample, dated when that sample was read, or is pending when none was measured.
 * **Cadence**: `--usage-sample-interval` on the ateworker sets the timer (default `1m`, at least `50s`). Each sweep writes one periodic record per actor, and `GetActiveWorkloadStats` serves the latest sample rather than reading again.
 * **Trace context**: `initial` records come from the Run or Restore call (on a microVM, from a goroutine the call starts, so the record can land just before or after the call returns) and `final` records from the call that tears the activation down, a Checkpoint, a Terminate, or, on a microVM, the Run or Restore that re-hosts it; both carry that call's span, like any record in [Joining Logs to Traces](#joining-logs-to-traces). `periodic` records come from the sampler, and a shutdown's `final` records from the drain, which serve no request, so they carry none.
 * **Delivery is best-effort**: the stdout record ignores `--log-level` and sits behind a bounded queue, so a stalled log consumer costs records, with a warning, never the sampler.
@@ -291,6 +306,7 @@ Agent Substrate emits foundational OpenTelemetry system and server metrics to mo
 | `ate.workerpool.desired_workers` | atecontroller | up/down counter | number of worker pods requested for a WorkerPool, from `spec.replicas` (labels `ate.workerpool.namespace`, `ate.workerpool.name`) |
 | `ate.workerpool.ready_workers` | atecontroller | up/down counter | number of worker pods currently ready for a WorkerPool, from `status.readyReplicas` (labels `ate.workerpool.namespace`, `ate.workerpool.name`) |
 | `ate.workerpool.workers` | ateapi | up/down counter | live worker count per pool, split by state (`idle`/`partial`/`at_capacity`/`unschedulable`) and sandbox class to provide fleet capacity and saturation at a glance. Every ateapi replica reports the whole fleet: take the `avg` by pool namespace, pool, state, and sandbox class first, then `sum` (example query below the table) |
+| `ate.worker.{cpu,memory,actor}.{capacity,allocated}` | ateapi | up/down counter | per-worker room and bookings, the substrate form of `k8s.node.{cpu,memory,pod}.allocatable`. Capacity is what actors can book; allocated is what they booked (limits plus runtime overhead), not what they use. CPU is in cores, memory in bytes (labels `ate.worker.name`, `k8s.pod.name`, `k8s.node.name`, `ate.workerpool.namespace`, `ate.workerpool.name`, `ate.sandbox.class`) |
 | `ate.actor.lifecycle.operation.duration` | ateapi | histogram | how long each actor operation (create/resume/suspend/delete/revert) takes and whether it failed (`error.type` present = failure, absent = success); labeled by operation, template, pool (`ate.workerpool.namespace` + `ate.workerpool.name`), sandbox class, snapshot kind on resume, and snapshot fidelity on resume and suspend; already-running resume no-ops are not recorded so the histogram tracks actual activations, not router traffic |
 | `ate.scheduler.assignment.duration` | ateapi | histogram | time of one attempt to assign a worker to an actor, with one record for each resume (ateapi retries an attempt that loses a race for a worker and records only the last attempt), with the outcome (`assigned` / `no_capacity` / `error`), the assigned pool (`ate.workerpool.namespace` + `ate.workerpool.name`) and sandbox class to catch scheduling latency and capacity starvation problems |
 | `ate.actor.restore.duration` | atelet | histogram | how long each phase of a restore takes on the worker node, which is where cold-start latency actually goes once ateapi hands off (labels `ate.snapshot.phase`, `ate.snapshot.kind`, `ate.snapshot.fidelity`, `ate.template.atespace`, `ate.template.name`, `ate.sandbox.class`) |
@@ -305,6 +321,7 @@ Agent Substrate emits foundational OpenTelemetry system and server metrics to mo
 | `ate.filecache.size` | atelet | up/down counter | bytes of disk a node-local file cache occupies, by `ate.filecache.name`, read on each collection; compare with `--sandbox-asset-cache-max-bytes` |
 | `ate.filecache.evictions` | atelet | counter | entries the eviction passes removed from a node-local file cache, by `ate.filecache.name`; a steady rate at the budget means the cache thrashes and actors pay for downloads again |
 | `ate.filecache.gc.passes` | atelet | counter | eviction passes over a node-local file cache, by `ate.filecache.name`, that had work to do, by outcome (`ate.filecache.gc.outcome`: `complete`, `shortfall`, `skipped`); a pass within budget is not counted |
+| `ate.dns.queries` | ateworker-gvisor & ateworker-microvm | counter | actor DNS queries the sandbox DNS relay checked against the actor's egress policy, by `ate.dns.decision` (`allowed` or `denied`); a denied query gets `NXDOMAIN`, and most lookups also cause denials for the worker pod's search domains, which resolvers try first |
 
 The table lists the OpenTelemetry instrument names. How a name appears in a query depends on the backend (Cloud Monitoring (GMP) / Kind collector).
 
@@ -324,6 +341,76 @@ For `ate.workerpool.workers`:
   ```
 
   When one backend receives several clusters, add `cluster` to both groupings, or same-named pools in different clusters merge.
+
+* A worker counts under `ate.sandbox.class` `unknown` until its process reports a class, and only a worker with a known class gives its pool zero-valued series for that class. A pool with no `Worker` at all (for example, when none of its pods is scheduled) has no series on `ate.workerpool.workers`. So `idle == 0` alone does not fire when every worker in a pool is `unknown` or when a pool has no `Worker`. Idle workers per pool, with both cases as 0:
+
+  ```promql
+  (
+    sum by ("ate.workerpool.namespace", "ate.workerpool.name") (
+      avg by ("ate.workerpool.namespace", "ate.workerpool.name", "ate.worker.state", "ate.sandbox.class") (
+        {"ate.workerpool.workers", "ate.worker.state"="idle", "ate.sandbox.class"!="unknown"}
+      )
+    )
+    or
+    0 * sum by ("ate.workerpool.namespace", "ate.workerpool.name") (
+      avg by ("ate.workerpool.namespace", "ate.workerpool.name", "ate.worker.state", "ate.sandbox.class") (
+        {"ate.workerpool.workers"}
+      )
+    )
+    or
+    0 * max by ("ate.workerpool.namespace", "ate.workerpool.name") (
+      {"ate.workerpool.desired_workers"} > 0
+    )
+  )
+  ```
+
+  Alert on `== 0`. The second branch covers a pool whose workers all report `unknown`. The third branch covers a pool with `spec.replicas > 0` and no `Worker` yet. That branch requires a backend that receives `atecontroller`'s metrics, which the kind Prometheus does not (see [Local Metrics with Prometheus](#local-metrics-with-prometheus-kind-cluster)).
+
+For the `ate.worker.*` resource instruments:
+* They are per worker, not per pool, because free room does not add up across workers: ten workers with 0.5 CPU free each cannot take a 1 CPU actor. A pool total is a sum over its workers.
+* A worker has a capacity series for a resource only while the scheduler can place on it (active, registered, with actor slots, and it reported the resource). A draining worker, one that just restarted, or a resource the worker does not report has no capacity series rather than a 0, so it never reads as free room or as full. Every worker reports allocated, at 0 when it holds nothing, so a draining worker that empties drops to 0 instead of vanishing.
+* The actor capacity is a safety limit, like the kubelet pod limit, not a target. CPU and memory are the better signals that a worker is full.
+* Every ateapi replica reports every worker. Unlike `ate.workerpool.workers`, a worker is its own series, so take the `max` by worker first. The labels are the same on both sides, so `allocated / capacity` is the utilization of one worker.
+* `k8s.pod.name` and `k8s.node.name` name the worker's pod and node, the values the worker's own telemetry has as resource attributes, so the bookings join with what the pod really uses.
+* One series per worker per instrument. The OpenTelemetry SDK keeps 2000 series per instrument by default and folds the rest into one `otel.metric.overflow` series, so a fleet of more than 2000 workers must raise `OTEL_GO_X_CARDINALITY_LIMIT` on ateapi.
+* A Worker is named after its pod UID, so a replaced pod is a new series. ateapi stops reporting a deleted worker at once, but the backend keeps its last sample for its lookback window, bookings included when the Worker was deleted before its actors left (5 minutes by default in Prometheus, and the collector's Prometheus exporter keeps it for its `metric_expiration`, also 5 minutes). For that long a pool that lost workers still counts them, which makes it look less full than it is.
+
+  Actors in operation per pool:
+
+  ```promql
+  sum by ("ate.workerpool.namespace", "ate.workerpool.name") (
+    max by ("ate.workerpool.namespace", "ate.workerpool.name", "ate.worker.name") (
+      {"ate.worker.actor.allocated"}
+    )
+  )
+  ```
+
+  The share of each pool's schedulable workers that booked more than 80% of any resource. This is a stopgap autoscaling signal for a HorizontalPodAutoscaler until Substrate scales pools itself. Pair it with the `no_capacity` rate of `ate.scheduler.assignment.duration`, which fires when an actor fits on no worker while the pool still looks below the limit:
+
+  ```promql
+  count by ("ate.workerpool.namespace", "ate.workerpool.name") (
+      (
+        max by ("ate.workerpool.namespace", "ate.workerpool.name", "ate.worker.name") ({"ate.worker.cpu.allocated"})
+        / max by ("ate.workerpool.namespace", "ate.workerpool.name", "ate.worker.name") ({"ate.worker.cpu.capacity"}) > 0.8
+      )
+    or
+      (
+        max by ("ate.workerpool.namespace", "ate.workerpool.name", "ate.worker.name") ({"ate.worker.memory.allocated"})
+        / max by ("ate.workerpool.namespace", "ate.workerpool.name", "ate.worker.name") ({"ate.worker.memory.capacity"}) > 0.8
+      )
+    or
+      (
+        max by ("ate.workerpool.namespace", "ate.workerpool.name", "ate.worker.name") ({"ate.worker.actor.allocated"})
+        / max by ("ate.workerpool.namespace", "ate.workerpool.name", "ate.worker.name") ({"ate.worker.actor.capacity"}) > 0.8
+      )
+  )
+  /
+  count by ("ate.workerpool.namespace", "ate.workerpool.name") (
+    max by ("ate.workerpool.namespace", "ate.workerpool.name", "ate.worker.name") ({"ate.worker.actor.capacity"})
+  )
+  ```
+
+  `or` keeps one series per worker, so a worker over the limit on two resources counts once. A pool with no worker over the limit has no series rather than 0.
 
 For `atenet.router.route.duration`:
 * `ate.router.outcome` categorizes the route attempt result: `ok`, `cancelled`, `timeout`, `no_capacity`, `failed_precondition`, `lock_conflict`, `not_found`, `unavailable`, `rate_limited`, `denied`, or `resume_error`. `denied` is a request the router refused by policy (a 403 or `PermissionDenied`), such as an egress request outside the actor's egress policy; `resume_error` is left for a resume that failed for any other reason, a router defect.
@@ -358,7 +445,7 @@ The `ate.*` control-plane metric labels are either fixed value sets (operation, 
 
 ### The metric registry
 
-[`docs/metrics/registry/metrics.yaml`](../metrics/registry/metrics.yaml) defines each instrument that the ate system components send, every attribute any signal uses, and the permitted values of each. [`events.yaml`](../metrics/registry/events.yaml) beside it defines the [log events](#the-same-records-over-otlp). Use them as the only source of this data.
+[`docs/metrics/registry/metrics.yaml`](../metrics/registry/metrics.yaml) defines each instrument that the ate system components send, every `ate.*` attribute any signal uses, and the permitted values of each. The attributes that Substrate takes from the OpenTelemetry semantic conventions, such as `error.type`, `file.name`, `rpc.*` and `k8s.pod.name`, are not defined here: the registry imports them, and the `note` on each `ref` gives what they hold in Substrate. [`events.yaml`](../metrics/registry/events.yaml) beside it defines the [log events](#the-same-records-over-otlp). Use them as the only source of this data.
 
 A few attributes are defined there but barred from metric labels — actor identity above all. The `note` on each says so, and the cardinality rules below are where the bar lives.
 
@@ -377,14 +464,14 @@ Four files, and not one:
 
 | File | Content | Who reads it |
 |---|---|---|
-| `docs/metrics/registry/manifest.yaml` | The name and the schema URL of the registry. | Weaver |
+| `docs/metrics/registry/manifest.yaml` | The name and the schema URL of the registry, and the version of the semantic conventions that it imports. | Weaver |
 | `docs/metrics/registry/metrics.yaml` | The `groups`: each metric, each attribute. | Weaver |
 | `docs/metrics/registry/events.yaml` | The [actor events](#the-same-records-over-otlp). | Weaver, `TestEventsMatchTheRegistry` |
 | `docs/metrics/substrate.yaml` | The rules of Substrate that Weaver cannot hold. | A person, an agent |
 
 Weaver permits only `groups` and `imports` at the top level of a registry file, and it refuses a file that has any other top-level key. Thus `substrate.yaml` is beside the registry directory and not in it. It records:
 
-* **`upstream_semconv_version`** — the version of the upstream semantic conventions that Substrate borrows `error.type`, `file.name` and the `rpc.*` attributes from.
+* **`upstream_semconv_version`** records the version of the OpenTelemetry semantic conventions that the registry imports `error.type`, `file.name`, `k8s.node.name`, `k8s.pod.name`, `log.iostream`, `process.exit.code`, `rpc.*` and `server.port` from. The `dependencies` entry of `manifest.yaml` names the same version, and `hack/verify/metrics.sh` fails when the two differ. Substrate does not define these attributes again. Thus a registry that depends on Substrate and on the semantic conventions finds each of them in one place only.
 * **`bridged_metric_families`** — the metrics that atecontroller exports but Substrate does not define, as prefixes. `controller_runtime_version` records the version of controller-runtime that the list comes from.
 * **`cardinality_rules`** — the rules that keep the number of series small. No rule is enforced at this time. Each rule says what could enforce it.
 * **`lint_exceptions`** — the known debt.
@@ -406,7 +493,7 @@ A queue that has never processed an item bridges as an exponential histogram wit
 
 ### Scraping instead of pushing
 
-ateapi, atelet, atenet-router and the credential provider also serve every instrument on their Prometheus `/metrics` endpoint. A cluster that scrapes those endpoints sets `OTEL_METRICS_EXPORTER=prometheus` on the components, so each series reaches the backend once. With `prometheus` the components install no OTLP metric reader and keep the Prometheus one; traces and logs are unaffected. `none` stops the push too. For now `/metrics` stays on for every value, including `otlp` and `none`. The health probes have moved to their own server on `:9091`, so `:9090` serves only `/metrics`; turning it off for `otlp` and `none` is tracked in [#2067](https://github.com/agent-substrate/substrate/issues/2067). The variable takes a comma-separated list, with the same rules as `OTEL_LOGS_EXPORTER`. Unset is `otlp,prometheus`, or `otlp` alone on ateworker. `otlp` keeps the push, and `prometheus` or `none` stops it. ateworker serves no `/metrics`, so there `prometheus` is skipped as unknown with a warning, and the push stays on unless the variable is `none`.
+ateapi, atelet, atenet-router and the credential provider also serve every instrument on their Prometheus `/metrics` endpoint. A cluster that scrapes those endpoints sets `OTEL_METRICS_EXPORTER=prometheus` on the components, so each series reaches the backend once. With `prometheus` the components install no OTLP metric reader and keep the Prometheus one; traces and logs are unaffected. `none` stops the push too. The credential provider is the exception to scraping: its NetworkPolicy admits only the egress gateway, so nothing can scrape its `/metrics`, and with `prometheus` or `none` in `ate-otel-config` its metrics leave the pod on no path. For now `/metrics` stays on for every value, including `otlp` and `none`. The health probes have moved to their own server on `:9091`, so `:9090` serves only `/metrics`; turning it off for `otlp` and `none` is tracked in [#2067](https://github.com/agent-substrate/substrate/issues/2067). The variable takes a comma-separated list, with the same rules as `OTEL_LOGS_EXPORTER`. Unset is `otlp,prometheus`, or `otlp` alone on ateworker. `otlp` keeps the push, and `prometheus` or `none` stops it. ateworker serves no `/metrics`, so there `prometheus` is skipped as unknown with a warning, and the push stays on unless the variable is `none`.
 
 `ate-controller` does not propagate its own value to the worker pods: ateworker serves no `/metrics`, and `none` would leave it exporting no metrics at all. To set the variable on ateworker, set `ATE_WORKER_OTEL_METRICS_EXPORTER` in `ate-otel-config` (or the controller's `--otel-metrics-exporter` flag).
 
@@ -430,7 +517,7 @@ To explore metrics locally:
 
 > **Note:** Storage is ephemeral (`emptyDir`), so metrics are lost when the Prometheus pod restarts.
 
-> **Note:** This Prometheus does not see every instrument. It scrapes the `/metrics` endpoint (`:9090`) of the pods annotated `prometheus.io/scrape`, which are `ate-api-server`, `atelet`, and `atenet-router`. From the collector it keeps only the `substrate_*` counts of the count connector and the collector's own `otelcol_*` counters ([`manifests/ate-install/kind/prometheus.yaml`](../../manifests/ate-install/kind/prometheus.yaml)), so that the scraped services are not counted twice. The metrics that ateworker (including its `rpc.server.call.duration`) and atecontroller (`ate.workerpool.desired_workers`, `ate.workerpool.ready_workers`, and the bridged controller-runtime families) push over OTLP reach the collector but do not appear in this UI. The credential provider's metrics appear in neither: its pod carries no scrape annotation and does not read `ate-otel-config`, so its OTLP push goes to the SDK default `localhost:4317` and fails.
+> **Note:** This Prometheus does not see every instrument. It scrapes the `/metrics` endpoint (`:9090`) of the pods annotated `prometheus.io/scrape`, which are `ate-api-server`, `atelet`, and `atenet-router`. From the collector it keeps only the `substrate_*` counts of the count connector and the collector's own `otelcol_*` counters ([`manifests/ate-install/kind/prometheus.yaml`](../../manifests/ate-install/kind/prometheus.yaml)), so that the scraped services are not counted twice. The metrics that ateworker (including its `rpc.server.call.duration`) and atecontroller (`ate.workerpool.desired_workers`, `ate.workerpool.ready_workers`, and the bridged controller-runtime families) push over OTLP reach the collector but do not appear in this UI. The credential provider's metrics also reach the collector but not this UI: its pod carries no scrape annotation, and its NetworkPolicy admits no scraper.
 
 > **Roadmap Note (Actor-Level Metrics):** The control plane latency, snapshot performance, and fleet utilization instruments above are in place. What remains is actor-level correlation: telemetry that an actor emits itself carries no Substrate-injected identity yet ([#853](https://github.com/agent-substrate/substrate/issues/853), [#761](https://github.com/agent-substrate/substrate/issues/761)).
 
@@ -484,7 +571,7 @@ To visualize traces locally:
 
 Telemetry is emitted over OTLP to your configured OpenTelemetry Collector.
 
-> In Kind, `ateapi`, `atelet`, `ate-controller`, `atenet-router`, and `atenet-egress` are pointed at the in-cluster `opentelemetry-collector` in `otel-system`, and the controller propagates the endpoint to the worker pods it creates, so the telemetry of these components and of the workers lands locally (Prometheus exporter on `:8889`, Jaeger UI for traces, and the collector's `debug` exporter for OTLP logs). The Kubernetes credential provider is the exception: it does not read the endpoint (see the [note on the Kind Prometheus](#2-metrics)).
+> In Kind, `ateapi`, `atelet`, `ate-controller`, `atenet-router`, `atenet-egress`, and `k8s-credential-provider` are pointed at the in-cluster `opentelemetry-collector` in `otel-system`, and the controller propagates the endpoint to the worker pods it creates, so the telemetry of these components and of the workers lands locally (Prometheus exporter on `:8889`, Jaeger UI for traces, and the collector's `debug` exporter for OTLP logs). The Kubernetes credential provider sends only metrics, so it is not among the sources of traces and OTLP logs, and its metrics are not in the Kind Prometheus UI (see the [note on the Kind Prometheus](#2-metrics)).
 >
 > Each of these components reads that endpoint from the shared `ate-otel-config` ConfigMap ([`manifests/ate-install/ate-otel-config.yaml`](../../manifests/ate-install/ate-otel-config.yaml), with a Kind replacement of the same name under [`manifests/ate-install/kind/`](../../manifests/ate-install/kind/ate-otel-config.yaml)). Editing it does not restart the pods that consume it — follow a change with `kubectl rollout restart`.
 >
@@ -523,7 +610,7 @@ Verbatim forwarding is restricted to known ateworker sources and refuses anythin
 
 ### Actor telemetry needs an egress policy
 
-An actor's own OpenTelemetry SDK does not use the relay. It dials the collector over the network like any other outbound connection, and that connection is subject to the actor egress lockdown described in [Network Egress](network-egress.md): every actor TCP connection is redirected into `atunnel` and carried to the egress gateway, which refuses anything the actor's `EgressPolicy` does not allow. An actor with no policy, or a policy with no matching rule, cannot reach the collector at all. With no policy, or a policy whose rules do not include the collector's hostname, the actor cannot even resolve the collector's name: the sandbox's DNS relay answers its queries `NXDOMAIN`, so each export fails before it connects. If a rule allows the hostname on another protocol or port (for example, `*` on port `443`), DNS resolves the name, the SDK sees `Unavailable: connection reset by peer` on each export, and the gateway logs why it denied the connection.
+An actor's own OpenTelemetry SDK does not use the relay. It dials the collector over the network like any other outbound connection, and that connection is subject to the actor lockdown described in [Egress Traffic](egress-traffic.md): every actor TCP connection is redirected into `atunnel` and carried to the egress gateway, which refuses anything the actor's `EgressPolicy` does not allow. An actor with no policy, or a policy with no matching rule, cannot reach the collector at all. With no policy, or a policy whose rules do not include the collector's hostname, the actor cannot even resolve the collector's name: the sandbox's DNS relay answers its queries `NXDOMAIN`, so each export fails before it connects. If a rule allows the hostname on another protocol or port (for example, `*` on port `443`), DNS resolves the name, the SDK sees `Unavailable: connection reset by peer` on each export, and the gateway logs why it denied the connection.
 
 To let an actor export, give it an `http` rule naming the collector's Service and the OTLP ports. It must be an `http` rule, not `https`: the OTLP/gRPC exporter is gRPC over cleartext HTTP/2 (h2c) on `4317`, which an `http` rule admits, and the OTLP/HTTP exporter is cleartext HTTP/1.1 on `4318`. On Kind the collector is `opentelemetry-collector.otel-system.svc`. Whatever the name, it has to match the host the actor's `OTEL_EXPORTER_OTLP_ENDPOINT` names, because the rule is matched on the request authority.
 

@@ -105,27 +105,36 @@ rule, `egress_passthrough` under a `tls_passthrough` rule, and `denied`, which
 matches no chain and closes the connection, when neither covers the SNI. The
 passthrough chain resolves the SNI and relays the bytes to it on the dialed
 port; the address the actor dialed plays no part (see
-`docs/guides/network-egress.md`).
+`docs/guides/egress-traffic.md`).
 
 Identity on the request legs is `dev.ate.actor.identity`, the actor's SPIFFE
 ID that the outer chain set from the verified peer certificate and shares with
 the inner listener. Envoy builds every inner connection from the filter state
 of the tunnel that created its pool, so `mitm_internal` keys its pools on the
-identity, the CONNECT authority and the policy hash: tunnels share a pool only
-when all three match, and no tunnel inherits another's identity, authority or
-rules. Nothing inside the
+identity, the actor UID, the CONNECT authority and the policy hash: tunnels
+share a pool only when all four match, and no tunnel inherits another's
+identity, UID, authority or rules. Nothing inside the
 tunnel can write any of this; a callout without an identity is refused.
 
 Policies are read through a per-actor cache (`--egress-policy-cache-ttl`, 10s
 by default; 0 disables it). The TTL is exactly how stale a decision can be: a
 create, update or delete is visible to new requests within one TTL, and a
-deleted policy becomes a deny. Every policy denial answers a fixed
+deleted policy becomes a deny. Entries are keyed by atespace and actor name,
+so an actor recreated under the same name is decided with its predecessor's
+policy until the entry expires. Every policy denial answers a fixed
 `egress denied` body; the reason is in the sidecar's log.
 
 Credential injection (`replace_headers`) runs on both request legs: a header
 the request carries is replaced with the credential from the provider, and a
 request without it is forwarded unchanged. See
 `docs/guides/egress-credential-injection.md`.
+
+An https rule's client certificate (`tls_effects`) is answered as an SDS
+secret name derived from the certificate chain. The sidecar serves the
+certificate under that name on `--client-cert-sds-uds-path`, and the MITM
+chain hands the name to the forward proxy clusters as hashable filter state.
+A renewed certificate gets a new name, so it opens new upstream connections
+and an actor JWT bound to it never rides a connection that presented another.
 
 ## adding a dataplane attribute
 
@@ -141,6 +150,8 @@ keys only the router's generated Envoy config reads, which stay in `xds.go`.
 | `dev.ate.policy.egress` | egress | dynamic metadata: the CONNECT leg's SNI rules for the dialed port, which the egress-policy module stores by hash |
 | `dev.ate.policy.egress.hash` | egress | filter state: the hash the inner listener looks those SNI rules up by |
 | `dev.ate.egress:dialed_port` | egress | dynamic metadata: the CONNECT leg's answer, the port the passthrough chain dials the resolved SNI on |
+| `dev.ate.egress:actor_uid` | egress | dynamic metadata: the CONNECT leg's answer, the actor UID the worker certificate carries |
+| `dev.ate.actor.uid` | egress | filter state: that UID, which the MITM leg mints the actor's client certificate for |
 | `dev.ate.egress:dial` | egress | dynamic metadata: a request leg's answer, `name`, which picks the route |
 | `dev.ate.egress:host` | egress | dynamic metadata: the name the request was decided on, which the forward proxy dials on the port the actor dialed |
 | `dev.ate.egress.filter_chain` | egress | filter state: the egress-policy module's verdict, which selects the inner filter chain |
@@ -201,6 +212,22 @@ ingress dataplane, `atenet-egress` the egress gateway.
 
 `--atenet-dataplane` selects the dataplane for both Deployments. Each gateway has
 its own static configuration because ingress and egress scale independently.
+
+## Kernel socket buffers
+
+A client that reads slowly makes the bytes Envoy relays to it wait in the
+kernel's socket queues. That memory is charged to the Envoy container but
+missing from Envoy's statistics. The router sets `TCP_NOTSENT_LOWAT` to
+16 KiB on the Envoy ingress router's TCP sockets, through the xDS
+configuration: the ones its TLS listeners accept from clients and the ones it
+dials to atunnel. A slow reader then backs data up behind Envoy's buffer
+limits instead of in the kernel.
+
+The option is set on the listening socket, and the connections it accepts
+inherit it. Internal listeners and clusters have no kernel sockets and get
+none. The router doesn't set `SO_SNDBUF` or `SO_RCVBUF`: a fixed buffer size
+turns off the kernel's autotuning and caps a connection at about the buffer
+size per round trip.
 
 ## Ingress client authentication and authorization
 
