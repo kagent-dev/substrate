@@ -70,7 +70,9 @@ data:
           cert: /run/egress-mitm/tls.crt
           key: /run/egress-mitm/tls.key
         routes:
-        - name: reject-websocket-upgrade
+        # WebSocket upgrades need HTTP/1.1 to the origin, so offer only
+        # http/1.1 in ALPN.
+        - name: websocket-upgrade
           matches:
           - headers:
             - name: Connection
@@ -79,10 +81,19 @@ data:
             - name: Upgrade
               value:
                 regex: '(?i)(^|,)\s*websocket\s*(,|$)'
+          backends:
+          - dynamic: {}
+            policies:
+              backendTLS:
+                {{- if .Values.atenetEgress.upstreamCABundle.configMap }}
+                root: /run/egress-upstream-ca/ca-bundle.pem
+                {{- else }}
+                root: /etc/ssl/certs/ca-certificates.crt
+                {{- end }}
+                alpn: [http/1.1]
           policies:
-            directResponse:
-              status: 403
-              body: WebSocket egress is not supported
+            substrateEgress:
+{{- include "substrate.egressPolicy" . | nindent 14 }}
         - backends:
           - dynamic: {}
             policies:
@@ -97,19 +108,6 @@ data:
 {{- include "substrate.egressPolicy" . | nindent 14 }}
       - protocol: HTTP
         routes:
-        - name: reject-websocket-upgrade
-          matches:
-          - headers:
-            - name: Connection
-              value:
-                regex: '(?i)(^|,)\s*upgrade\s*(,|$)'
-            - name: Upgrade
-              value:
-                regex: '(?i)(^|,)\s*websocket\s*(,|$)'
-          policies:
-            directResponse:
-              status: 403
-              body: WebSocket egress is not supported
         - backends:
           - dynamic:
               target: '(destination.address.contains(":") ? "[" + destination.address + "]" : destination.address) + ":" + string(destination.port)'

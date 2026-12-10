@@ -645,7 +645,7 @@ tests:
   - matchRegex:
       path: data["config.yaml"]
       pattern: '(?s)credentialProviders:\n\s+- uriAuthority: "?k8s.io"?\n\s+target:\n\s+host: "?custom-k8s-credential-provider.custom-system.svc:50051"?.*credentialProviders:\n\s+- uriAuthority: "?k8s.io"?'
-- it: rejects WebSocket upgrades on the HTTPS and HTTP egress listeners
+- it: carries WebSocket upgrades over HTTP/1.1 under the egress policy
   template: atenet-egress.yaml
   documentSelector:
     path: kind
@@ -653,7 +653,7 @@ tests:
   asserts:
   - matchRegex:
       path: data["config.yaml"]
-      pattern: '(?s)protocol: HTTPS\n.*?- name: reject-websocket-upgrade\n.*?status: 403\n.*?protocol: HTTP\n\s+routes:\n\s+- name: reject-websocket-upgrade\n.*?status: 403'
+      pattern: '(?s)- name: websocket-upgrade\n.*?alpn: \[http/1.1\]\n\s+policies:\n\s+substrateEgress:\n\s+host: custom-api.custom-system.svc:443.*?credentialProviders:'
 - it: routes credentials only to extra providers when the bundled one is off
   templates:
   - atenet-egress.yaml
