@@ -51,6 +51,10 @@ tests:
       path: data["config.yaml"]
       pattern: "backendTLS:\\n\\s+root: /run/egress-upstream-ca/ca-bundle.pem\\n\\s+policies:\\n\\s+substrateEgress:"
   - documentIndex: 1
+    matchRegex:
+      path: data["config.yaml"]
+      pattern: "backendTLS:\\n\\s+root: /run/egress-upstream-ca/ca-bundle.pem\\n\\s+alpn:"
+  - documentIndex: 1
     notMatchRegex:
       path: data["config.yaml"]
       pattern: /etc/ssl/certs/ca-certificates.crt
