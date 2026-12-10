@@ -85,7 +85,11 @@ data:
           - dynamic: {}
             policies:
               backendTLS:
+                {{- if .Values.atenetEgress.upstreamCABundle.configMap }}
+                root: /run/egress-upstream-ca/ca-bundle.pem
+                {{- else }}
                 root: /etc/ssl/certs/ca-certificates.crt
+                {{- end }}
                 alpn: [http/1.1]
           policies:
             substrateEgress:
