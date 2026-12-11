@@ -31,7 +31,8 @@ postgresClientNamespace: ate-system
 postgresClientServiceAccount: ate-api-server
 
 # Additional service accounts allowed to request PostgreSQL login certificates.
-# Each entry uses namespace/service-account=username[,username] form.
+# Each entry uses namespace/service-account=username[,username] form and may
+# not name postgres, substrate_owner_user or substrate_readwrite_user.
 postgresClients: []
 
 global:
