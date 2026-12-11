@@ -72,6 +72,11 @@ func ParseClient(value string) (Client, error) {
 		if username == "" {
 			return Client{}, fmt.Errorf("contains an empty username")
 		}
+		// The signer never issues the administrator login, and only the
+		// configured service account gets Substrate's logins.
+		if username == "postgres" || username == postgressetup.OwnerUser || username == postgressetup.ReadWriteUser {
+			return Client{}, fmt.Errorf("names the reserved login %s", username)
+		}
 		client.Usernames = append(client.Usernames, username)
 	}
 	return client, nil
