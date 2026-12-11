@@ -73,6 +73,10 @@ spec:
         {{- with include "substrate.podLabels" $ }}{{- . | nindent 8 }}{{- end }}
     spec:
       serviceAccountName: {{ include "substrate.fullname" (list "rustfs" .) }}
+      {{- with .Values.rustfs.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
 {{- if include "substrate.pinIDs" . }}
       securityContext:
         runAsUser: 10001
@@ -123,6 +127,10 @@ spec:
     spec:
       restartPolicy: OnFailure
       serviceAccountName: {{ include "substrate.fullname" (list "rustfs" .) }}
+      {{- with .Values.rustfs.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- with include "substrate.imagePullSecrets" . }}{{- . | nindent 6 }}{{- end }}
       containers:
       - name: create-bucket
