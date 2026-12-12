@@ -768,6 +768,7 @@ tests:
   - containsDocument:
       kind: NetworkPolicy
       apiVersion: networking.k8s.io/v1
+      any: true
     not: true
 
 - it: renders no RustFS NetworkPolicy when networkPolicies.enabled is false
@@ -778,4 +779,5 @@ tests:
   - containsDocument:
       kind: NetworkPolicy
       apiVersion: networking.k8s.io/v1
+      any: true
     not: true
