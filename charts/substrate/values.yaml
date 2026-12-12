@@ -264,6 +264,15 @@ credentialProvider:
     annotations: {}
     labels: {}
 
+# Render the chart's NetworkPolicies: the default deny and the allow rules for the
+# release namespace, and the policies of k8s-credential-provider and RustFS. A
+# cluster that enforces its own policies may set false only if they preserve the
+# same allow and deny rules: only ate-api-server may reach the database and only
+# atenet-egress may reach the credential provider. The controller still creates
+# a NetworkPolicy for each WorkerPool.
+networkPolicies:
+  enabled: true
+
 # Name of a ConfigMap in the release namespace that supplies per-environment
 # overrides for ate-api-server (ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING, ...).
 # Mounted via envFrom with optional=true. Created by the chart from these values.
