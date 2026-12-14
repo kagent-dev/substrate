@@ -163,6 +163,9 @@ spec:
               fieldPath: status.podIP
         - name: RUST_LOG
           value: {{ .Values.atenetEgress.agentgateway.logLevel | quote }}
+        # Mints dynamicCa leaves on P-384.
+        - name: ECC_CURVE
+          value: P384
         ports:
         - name: https
           containerPort: 8443
