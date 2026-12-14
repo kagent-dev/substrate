@@ -196,7 +196,7 @@ func TestCreateActorIDCAPoolSecretIsECDSA(t *testing.T) {
 }
 
 func TestNewJWTPoolSecretData(t *testing.T) {
-	for _, alg := range []string{"ES256", "RS256"} {
+	for _, alg := range []string{"ES384", "ES256", "RS256"} {
 		t.Run(alg, func(t *testing.T) {
 			data, err := newJWTPoolSecretData(alg)
 			if err != nil {

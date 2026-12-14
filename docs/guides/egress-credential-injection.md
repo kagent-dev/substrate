@@ -260,8 +260,13 @@ cache for the next request.
 
 #### Google Cloud Workload Identity Federation
 
-Google Cloud's Security Token Service accepts an unauthenticated exchange. To
-use the policy above, create a workload identity pool and an OIDC provider
+Google Cloud's Security Token Service accepts an unauthenticated exchange. It
+accepts only
+[RS256 or ES256](https://cloud.google.com/iam/docs/workload-identity-federation-with-other-providers)
+tokens, so the pool can't sign with the default ES384. Set
+`actorJWT.algorithm` to `RS256` at install, or
+[rotate to an RS256 key](actor-jwt-key-rotation.md#changing-the-algorithm).
+To use the policy above, create a workload identity pool and an OIDC provider
 that trusts the actor JWT issuer and admits only actor tokens:
 
 ```bash

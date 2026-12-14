@@ -65,7 +65,10 @@ Configure the relying party with:
 - Authorization rules for the subjects that should have access. An actor's
   `sub` is `actor/<atespace>/<name>`.
 
-If the relying party doesn't accept ES256,
+Some relying parties don't accept ES384. Google Cloud Workload Identity
+Federation, for one,
+[accepts only RS256 and ES256](https://cloud.google.com/iam/docs/workload-identity-federation-with-other-providers).
+For those,
 [switch the pool to RS256](actor-jwt-key-rotation.md#changing-the-algorithm).
 
 To check the setup, have an egress policy inject a token for the relying

@@ -148,7 +148,7 @@ func New(t *testing.T, opts ...Option) *Harness {
 	// and reconcilers stop before their database goes away.
 	t.Cleanup(cancel)
 
-	jwtAuthority, err := localjwtauthority.GenerateAuthority("ES256", "1")
+	jwtAuthority, err := localjwtauthority.GenerateAuthority("ES384", "1")
 	if err != nil {
 		t.Fatalf("generating the actor JWT authority: %v", err)
 	}
