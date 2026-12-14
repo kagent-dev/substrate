@@ -304,6 +304,8 @@ func parseCAKeyType(keyType string) (localca.KeyType, error) {
 	switch keyType {
 	case "ECDSAP256":
 		return localca.KeyTypeECDSAP256, nil
+	case "ECDSAP384":
+		return localca.KeyTypeECDSAP384, nil
 	case "ED25519":
 		return localca.KeyTypeED25519, nil
 	default:
@@ -349,7 +351,7 @@ func init() {
 	makeCaPoolCmd.Flags().StringVar(&makeCaPoolIDFlag, "ca-id", "", "ID of the initial CA in the pool")
 	makeCaPoolCmd.Flags().StringVar(&poolSecretNamespaceFlag, "secret-namespace", "default", "namespace of the pool secret")
 	makeCaPoolCmd.Flags().StringVar(&poolSecretNameFlag, "name", "", "name of the pool secret")
-	makeCaPoolCmd.Flags().StringVar(&makeCaPoolKeyTypeFlag, "key-type", "ECDSAP256", "CA key type: ECDSAP256 or ED25519. ECDSAP256 is more broadly accepted by external relying parties")
+	makeCaPoolCmd.Flags().StringVar(&makeCaPoolKeyTypeFlag, "key-type", "ECDSAP384", "CA key type: ECDSAP384, ECDSAP256 or ED25519. ECDSA is more broadly accepted by external relying parties than ED25519")
 	makeCaPoolCmd.Flags().DurationVar(&makeCaPoolValidityFlag, "validity", 365*24*time.Hour, "how long the CA certificate is valid for")
 	adminCmd.AddCommand(makeCaPoolCmd)
 

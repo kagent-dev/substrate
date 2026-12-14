@@ -68,7 +68,7 @@ tests:
           sources:
           - podCertificate:
               signerName: servicedns.podcert.ate.dev/identity
-              keyType: ECDSAP256
+              keyType: ECDSAP384
               credentialBundlePath: credential-bundle.pem
 - it: does not grant the discovery server a Kubernetes API token
   template: ate-idp-server.yaml

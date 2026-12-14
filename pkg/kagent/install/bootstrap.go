@@ -57,14 +57,14 @@ type caPool struct {
 }
 
 var podCertCAPools = []caPool{
-	{PodCertNamespace, "service-dns-ca-pool", localca.KeyTypeED25519},
-	{PodCertNamespace, "pod-identity-ca-pool", localca.KeyTypeED25519},
-	{PodCertNamespace, "postgres-ca-pool", localca.KeyTypeED25519},
+	{PodCertNamespace, "service-dns-ca-pool", localca.KeyTypeECDSAP384},
+	{PodCertNamespace, "pod-identity-ca-pool", localca.KeyTypeECDSAP384},
+	{PodCertNamespace, "postgres-ca-pool", localca.KeyTypeECDSAP384},
 }
 
 var (
-	actorIDCAPool    = caPool{SystemNamespace, "actor-id-ca-pool", localca.KeyTypeECDSAP256}
-	egressMITMCAPool = caPool{SystemNamespace, "egress-mitm-ca-pool", localca.KeyTypeECDSAP256}
+	actorIDCAPool    = caPool{SystemNamespace, "actor-id-ca-pool", localca.KeyTypeECDSAP384}
+	egressMITMCAPool = caPool{SystemNamespace, "egress-mitm-ca-pool", localca.KeyTypeECDSAP384}
 )
 
 // createIfAbsent creates s and reports whether it did. An existing Secret is
