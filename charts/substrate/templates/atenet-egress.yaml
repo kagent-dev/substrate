@@ -70,11 +70,12 @@ data:
           cert: /run/egress-mitm/tls.crt
           key: /run/egress-mitm/tls.key
         routes:
-        # In-cluster Services serve certificates from the servicedns signer,
-        # which no public root covers. These routes come first so they match
-        # before the routes for other origins.
+{{- with .Values.atenetEgress.serviceDNSHostname }}
+        # Services under this hostname serve certificates from the servicedns
+        # signer, which no public root covers. These routes come first so they
+        # match before the routes for other origins.
         - name: servicedns-websocket-upgrade
-          hostnames: ["*.svc"]
+          hostnames: [{{ . | quote }}]
           matches:
           - headers:
             - name: Connection
@@ -91,9 +92,9 @@ data:
                 alpn: [http/1.1]
           policies:
             substrateEgress:
-{{- include "substrate.egressPolicy" . | nindent 14 }}
+{{- include "substrate.egressPolicy" $ | nindent 14 }}
         - name: servicedns-origin
-          hostnames: ["*.svc"]
+          hostnames: [{{ . | quote }}]
           backends:
           - dynamic: {}
             policies:
@@ -101,7 +102,8 @@ data:
                 root: /run/servicedns.podcert.ate.dev/trust-bundle.pem
           policies:
             substrateEgress:
-{{- include "substrate.egressPolicy" . | nindent 14 }}
+{{- include "substrate.egressPolicy" $ | nindent 14 }}
+{{- end }}
         # WebSocket upgrades need HTTP/1.1 to the origin, so offer only
         # http/1.1 in ALPN.
         - name: websocket-upgrade

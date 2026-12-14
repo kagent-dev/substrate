@@ -100,43 +100,6 @@ patches:
                 cert: /run/egress-mitm/tls.crt
                 key: /run/egress-mitm/tls.key
               routes:
-              # In-cluster Services serve certificates from the servicedns
-              # signer, which no public root covers. These routes come first
-              # so they match before the routes for other origins.
-              - name: servicedns-websocket-upgrade
-                hostnames: ["*.svc"]
-                matches:
-                - headers:
-                  - name: Connection
-                    value:
-                      regex: '(?i)(^|,)\s*upgrade\s*(,|$)'
-                  - name: Upgrade
-                    value:
-                      regex: '(?i)(^|,)\s*websocket\s*(,|$)'
-                backends:
-                - dynamic: {}
-                  policies:
-                    backendTLS:
-                      root: /run/servicedns-ca/trust-bundle.pem
-                      alpn: [http/1.1]
-                policies:
-                  substrateEgress: &egressPolicy
-                    #ATE_AGENTGATEWAY_CREDENTIAL_PROVIDERS
-                    host: api.ate-system.svc:443
-                    policies:
-                      backendTLS:
-                        cert: /run/podidentity.podcert.ate.dev/credential-bundle.pem
-                        key: /run/podidentity.podcert.ate.dev/credential-bundle.pem
-                        root: /run/servicedns-ca/trust-bundle.pem
-              - name: servicedns-origin
-                hostnames: ["*.svc"]
-                backends:
-                - dynamic: {}
-                  policies:
-                    backendTLS:
-                      root: /run/servicedns-ca/trust-bundle.pem
-                policies:
-                  substrateEgress: *egressPolicy
               # WebSocket upgrades need HTTP/1.1 to the origin, so offer only
               # http/1.1 in ALPN.
               - name: websocket-upgrade
@@ -155,7 +118,14 @@ patches:
                       root: /etc/ssl/certs/ca-certificates.crt
                       alpn: [http/1.1]
                 policies:
-                  substrateEgress: *egressPolicy
+                  substrateEgress: &egressPolicy
+                    #ATE_AGENTGATEWAY_CREDENTIAL_PROVIDERS
+                    host: api.ate-system.svc:443
+                    policies:
+                      backendTLS:
+                        cert: /run/podidentity.podcert.ate.dev/credential-bundle.pem
+                        key: /run/podidentity.podcert.ate.dev/credential-bundle.pem
+                        root: /run/servicedns-ca/trust-bundle.pem
               - backends:
                 - dynamic: {}
                   policies:
