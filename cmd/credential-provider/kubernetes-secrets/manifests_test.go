@@ -300,7 +300,8 @@ func TestHelmAgentgatewayCredentialConfiguration(t *testing.T) {
 							Protocol string
 							TLS      struct{ Mode, Cert, Key string }
 							Routes   []struct {
-								Backends []struct {
+								Hostnames []string
+								Backends  []struct {
 									Dynamic  map[string]any
 									Policies struct{ BackendTLS map[string]any }
 								}
@@ -340,8 +341,15 @@ func TestHelmAgentgatewayCredentialConfiguration(t *testing.T) {
 									if listener.TLS.Mode != "dynamicCa" || listener.TLS.Cert != "/run/egress-mitm/tls.crt" || listener.TLS.Key != "/run/egress-mitm/tls.key" {
 										t.Fatal("incorrect MITM configuration")
 									}
-									if len(route.Backends) != 1 || route.Backends[0].Dynamic == nil || len(route.Backends[0].Dynamic) != 0 || route.Backends[0].Policies.BackendTLS["root"] != "/etc/ssl/certs/ca-certificates.crt" {
-										t.Fatal("HTTPS must use a dynamic destination with default public TLS trust")
+									// Routes for servicedns origins match a hostname and
+									// trust the servicedns bundle. Every other route
+									// keeps the public roots.
+									wantRoot := "/etc/ssl/certs/ca-certificates.crt"
+									if len(route.Hostnames) > 0 {
+										wantRoot = tc.roots
+									}
+									if len(route.Backends) != 1 || route.Backends[0].Dynamic == nil || len(route.Backends[0].Dynamic) != 0 || route.Backends[0].Policies.BackendTLS["root"] != wantRoot {
+										t.Fatalf("HTTPS route with hostnames %v must use a dynamic destination with root %s", route.Hostnames, wantRoot)
 									}
 								} else if listener.Protocol != "HTTP" {
 									t.Fatalf("credentials enabled on unexpected protocol %q", listener.Protocol)
