@@ -221,7 +221,8 @@ atenetEgress:
   #   cacheTtl: 30s
   # A ConfigMap key in the release namespace with a PEM bundle that replaces
   # the roots the gateway trusts for HTTPS origins. The bundle replaces the
-  # public roots, so add them to it if origins need them. A change to the
+  # public roots, so add them to it if origins need them. Origins named *.svc
+  # are always verified against the servicedns CA instead. A change to the
   # ConfigMap reloads without a restart. Empty keeps the roots of the image.
   # The same value as agent-substrate/substrate's chart. The pod does not
   # start while the ConfigMap is missing.

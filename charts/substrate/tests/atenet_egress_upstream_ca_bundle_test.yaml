@@ -81,6 +81,22 @@ tests:
         mountPath: /run/egress-upstream-ca
         readOnly: true
 
+- it: verifies in-cluster Services against the servicedns bundle
+  asserts:
+  - documentIndex: 1
+    matchRegex:
+      path: data["config.yaml"]
+      pattern: '(?s)- name: servicedns-websocket-upgrade\n\s+hostnames: \["\*\.svc"\]\n.*?root: /run/servicedns.podcert.ate.dev/trust-bundle.pem\n\s+alpn: \[http/1.1\]\n.*?- name: servicedns-origin\n\s+hostnames: \["\*\.svc"\]\n\s+backends:\n\s+- dynamic: \{\}\n\s+policies:\n\s+backendTLS:\n\s+root: /run/servicedns.podcert.ate.dev/trust-bundle.pem\n.*?- name: websocket-upgrade'
+
+- it: keeps in-cluster Services on the servicedns bundle when the roots are replaced
+  set:
+    atenetEgress.upstreamCABundle.configMap: trust-store-root-ext
+  asserts:
+  - documentIndex: 1
+    matchRegex:
+      path: data["config.yaml"]
+      pattern: '(?s)- name: servicedns-origin\n\s+hostnames: \["\*\.svc"\]\n\s+backends:\n\s+- dynamic: \{\}\n\s+policies:\n\s+backendTLS:\n\s+root: /run/servicedns.podcert.ate.dev/trust-bundle.pem\n'
+
 - it: reads a custom ConfigMap key
   set:
     atenetEgress.upstreamCABundle.configMap: org-ca
