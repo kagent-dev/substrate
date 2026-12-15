@@ -101,7 +101,8 @@ func TestJWKS_ServedOverDiscovery(t *testing.T) {
 		t.Errorf("Substrate claims = %+v, want worker-for-actor", claims.SubstrateClaims)
 	}
 
-	next, err := GenerateAuthority("ES256", "next")
+	// Rotate to an ES384 key, so the pool holds ES256 and ES384 keys.
+	next, err := GenerateAuthority("ES384", "next")
 	if err != nil {
 		t.Fatal(err)
 	}
