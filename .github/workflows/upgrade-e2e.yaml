@@ -76,6 +76,10 @@ jobs:
       # deploy ate-system also requires an ingress allowlist. This is the
       # suite's router client (internal/e2e/ingressauth.go).
       ATE_INGRESS_ALLOWED_SPIFFE_IDS: spiffe://cluster.local/ns/ate-e2e-router-client/sa/router-client
+      # Both installs and the suite use agentgateway, like the e2e lanes in
+      # pr-workflow.yaml.
+      ATE_ATENET_DATAPLANE: agentgateway
+      E2E_ATENET_DATAPLANE: agentgateway
       ARTIFACTS: ${{ github.workspace }}/_artifacts
     steps:
     - name: Checkout the release under test
