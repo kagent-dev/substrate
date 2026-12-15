@@ -249,7 +249,7 @@ func (in *Installer) ensureJWTPool(ctx context.Context) (bool, error) {
 	if ok, err := secretExists(ctx, in.kube, SystemNamespace, name); ok || err != nil {
 		return false, err
 	}
-	pool, _, err := localjwtauthority.GeneratePool("ES256", "")
+	pool, _, err := localjwtauthority.GeneratePool("ES384", "")
 	if err != nil {
 		return false, fmt.Errorf("while generating JWT pool: %w", err)
 	}
