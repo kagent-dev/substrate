@@ -78,9 +78,15 @@ POOL="--name actor-id-jwt-pool --secret-namespace ate-system"
 ## Changing the algorithm
 
 Follow the same steps and pass `--alg` to `add-jwt-key`, for example to move
-to RS256 for a relying party that doesn't accept ES256. Every relying party
-has to accept the new algorithm before step 4. During the overlap the
-discovery document's `id_token_signing_alg_values_supported` lists both.
+an ES256 pool to ES384, or to RS256 for a relying party that doesn't accept
+ES384. Every relying party has to accept the new
+algorithm before step 4. During the overlap the discovery document's
+`id_token_signing_alg_values_supported` lists both.
+
+Upgrade every ate-api-server and ate-idp-server before you add an ES384 key.
+Releases without ES384 support can't sign with an ES384 key, and their
+ate-idp-server fails to serve the key set while the pool holds one. For the
+same reason, rolling back to such a release needs a pool without ES384 keys.
 
 The `actorJWT.algorithm` setting only affects a pool the installer creates, so
 rotating is the way to change an existing install.
