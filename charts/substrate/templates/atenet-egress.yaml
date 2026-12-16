@@ -200,6 +200,14 @@ spec:
         # Mints dynamicCa leaves on P-384.
         - name: ECC_CURVE
           value: P384
+        # rustls-native-certs reads the system roots from these two paths, once at
+        # startup. Token exchange endpoints verify against the system roots, so the
+        # directory adds the optional atenet-token-exchange-ca ClusterTrustBundle
+        # below to them. Setting the directory alone would drop the image's roots.
+        - name: SSL_CERT_FILE
+          value: /etc/ssl/certs/ca-certificates.crt
+        - name: SSL_CERT_DIR
+          value: /run/token-exchange-ca
         ports:
         - name: https
           containerPort: 8443
@@ -233,6 +241,9 @@ spec:
           readOnly: true
         - name: actor-id-ca-certs
           mountPath: /run/actor-id-ca-certs
+          readOnly: true
+        - name: token-exchange-ca
+          mountPath: /run/token-exchange-ca
           readOnly: true
         {{- if .Values.atenetEgress.upstreamCABundle.configMap }}
         # A directory mount, not subPath, so the kubelet updates the file in place.
@@ -281,6 +292,13 @@ spec:
       - name: actor-id-ca-certs
         secret:
           secretName: actor-id-ca-certs
+      - name: token-exchange-ca
+        projected:
+          sources:
+          - clusterTrustBundle:
+              name: atenet-token-exchange-ca
+              optional: true
+              path: ca.crt
       {{- with .Values.atenetEgress.upstreamCABundle }}
       {{- if .configMap }}
       - name: egress-upstream-ca

@@ -1,0 +1,54 @@
+# Copyright 2026 The Agent Substrate Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+suite: Egress gateway token exchange trust
+templates:
+- atenet-egress.yaml
+release:
+  name: rel
+  namespace: ate-system
+tests:
+- it: adds the optional token exchange ClusterTrustBundle to the system roots
+  asserts:
+  - documentIndex: 2
+    contains:
+      path: spec.template.spec.volumes
+      content:
+        name: token-exchange-ca
+        projected:
+          sources:
+          - clusterTrustBundle:
+              name: atenet-token-exchange-ca
+              optional: true
+              path: ca.crt
+  - documentIndex: 2
+    contains:
+      path: spec.template.spec.containers[0].volumeMounts
+      content:
+        name: token-exchange-ca
+        mountPath: /run/token-exchange-ca
+        readOnly: true
+  - documentIndex: 2
+    contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: SSL_CERT_DIR
+        value: /run/token-exchange-ca
+  # Without the file, the directory would replace the image's roots.
+  - documentIndex: 2
+    contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: SSL_CERT_FILE
+        value: /etc/ssl/certs/ca-certificates.crt

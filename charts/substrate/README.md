@@ -53,6 +53,14 @@ interception. Create the `egress-mitm-ca-pool` Secret and configure actor trust
 as described in the [credential provider setup](../../docs/kubernetes-credential-provider.md).
 Namespace grants default to an empty list, denying credential access.
 
+The egress gateway verifies token exchange endpoints against the system roots.
+For an endpoint with a private certificate, create a `ClusterTrustBundle` named
+`atenet-token-exchange-ca` with its PEM CA certificates, as described under
+[private token endpoints](../../docs/guides/egress-credential-injection.md#private-token-endpoints).
+The gateway mounts it as an optional volume and reads it at startup, so restart
+`atenet-egress` after creating or updating it. Every agentgateway connection
+that uses the system roots trusts these certificates. HTTPS origins do not.
+
 This chart installs atelet by default. That is deprecated and will be removed
 before 1.0, because one upgrade of this release moves atelet and
 ate-api-server together, which the
