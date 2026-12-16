@@ -57,9 +57,7 @@ The egress gateway verifies token exchange endpoints against the system roots.
 For an endpoint with a private certificate, create a `ClusterTrustBundle` named
 `atenet-token-exchange-ca` with its PEM CA certificates, as described under
 [private token endpoints](../../docs/guides/egress-credential-injection.md#private-token-endpoints).
-The gateway mounts it as an optional volume and reads it at startup, so restart
-`atenet-egress` after creating or updating it. Every agentgateway connection
-that uses the system roots trusts these certificates. HTTPS origins do not.
+`atenetEgress.tokenExchangeCA.clusterTrustBundle` changes the name.
 
 This chart installs atelet by default. That is deprecated and will be removed
 before 1.0, because one upgrade of this release moves atelet and
@@ -107,6 +105,7 @@ See `values.yaml` for the full set; the important keys:
 | `atenetRouter.requestTimeout` | `60s` | Timeout for each Substrate ingress API call, including actor resolution |
 | `atenetEgress.extraCredentialProviders` | `[]` | Credential providers you deploy, added after the bundled `k8s.io` provider, each `{name, address, cacheTtl}`. `name` is the host of the `ate-secret://` URIs it serves; `address` is the `host:port` the egress gateway dials over mTLS. Its serving certificate must chain to the servicedns CA. Optional `cacheTtl` sets how long the gateway reuses a fetched credential (default `5m`; `0s` disables caching). See [egress credential injection](../../docs/guides/egress-credential-injection.md#the-plugin-api) |
 | `atenetEgress.upstreamCABundle.configMap` / `atenetEgress.upstreamCABundle.key` | `""` / `ca.crt` | A ConfigMap key in the release namespace with a PEM bundle that replaces the roots the egress gateway trusts for HTTPS origins. Add the public roots to the bundle if origins need them. Origins that match `atenetEgress.serviceDNSHostname` do not use it. A change to the ConfigMap reloads without a restart. A missing ConfigMap or key keeps the gateway pod from starting |
+| `atenetEgress.tokenExchangeCA.clusterTrustBundle` | `atenet-token-exchange-ca` | The name of a ClusterTrustBundle with PEM CA certificates the egress gateway trusts for token exchange endpoints, in addition to the roots of the image. The pod starts without the bundle. The gateway reads it at startup, so restart `atenet-egress` after creating or updating it. Every agentgateway connection that uses the system roots trusts these certificates. HTTPS origins do not. Empty turns it off |
 | `atenetEgress.serviceDNSHostname` | `*.kagent.svc` | The egress gateway verifies HTTPS origins that match this hostname against the servicedns CA instead of the public roots or `upstreamCABundle`. Set it to the hostname of the Services that serve servicedns certificates, such as `*.<namespace>.svc`. Empty turns it off. |
 | `atenetEgress.agentgateway.logLevel` | `info` | Egress proxy `RUST_LOG` filter, e.g. `debug` or `info,agentgateway=debug` when troubleshooting |
 | `<component>.serviceAccount.labels` / `<component>.serviceAccount.annotations` | `{}` | Metadata for each component's ServiceAccount. Components: `ateApi`, `ateClient`, `ateController`, `ateIdpServer`, `atelet`, `atenetRouter`, `atenetEgress`, `credentialProvider`, `rustfs`. A label cannot replace one the chart sets. To reach object storage through workload identity, annotate `ateApi` and `atelet` |

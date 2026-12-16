@@ -229,6 +229,14 @@ atenetEgress:
   upstreamCABundle:
     configMap: ""
     key: ca.crt
+  # The name of a ClusterTrustBundle with PEM CA certificates the gateway
+  # trusts for token exchange endpoints, in addition to the roots of the
+  # image. The bundle is optional: the pod starts without it. The gateway
+  # reads it at startup, so restart atenet-egress after creating or updating
+  # it. Every agentgateway connection that uses the system roots trusts these
+  # certificates. HTTPS origins do not. Empty turns it off.
+  tokenExchangeCA:
+    clusterTrustBundle: atenet-token-exchange-ca
   # The gateway verifies HTTPS origins that match this hostname against the
   # servicedns CA instead of the public roots or upstreamCABundle. Set it to
   # the hostname of the Services that serve servicedns certificates, such as
