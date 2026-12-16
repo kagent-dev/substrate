@@ -200,11 +200,11 @@ spec:
         # Mints dynamicCa leaves on P-384.
         - name: ECC_CURVE
           value: P384
-        {{- if .Values.atenetEgress.tokenExchangeCA.clusterTrustBundle }}
+        {{- if or .Values.atenetEgress.tokenExchangeCA.clusterTrustBundle .Values.atenetEgress.tokenExchangeCA.configMap }}
         # rustls-native-certs reads the system roots from these two paths, once at
         # startup. Token exchange endpoints verify against the system roots, so the
-        # directory adds the optional ClusterTrustBundle below to them. Setting the
-        # directory alone would drop the image's roots.
+        # directory adds the tokenExchangeCA certificates below to them. Setting
+        # the directory alone would drop the image's roots.
         - name: SSL_CERT_FILE
           value: /etc/ssl/certs/ca-certificates.crt
         - name: SSL_CERT_DIR
@@ -244,7 +244,7 @@ spec:
         - name: actor-id-ca-certs
           mountPath: /run/actor-id-ca-certs
           readOnly: true
-        {{- if .Values.atenetEgress.tokenExchangeCA.clusterTrustBundle }}
+        {{- if or .Values.atenetEgress.tokenExchangeCA.clusterTrustBundle .Values.atenetEgress.tokenExchangeCA.configMap }}
         - name: token-exchange-ca
           mountPath: /run/token-exchange-ca
           readOnly: true
@@ -296,14 +296,25 @@ spec:
       - name: actor-id-ca-certs
         secret:
           secretName: actor-id-ca-certs
-      {{- with .Values.atenetEgress.tokenExchangeCA.clusterTrustBundle }}
+      {{- with .Values.atenetEgress.tokenExchangeCA }}
+      {{- if or .clusterTrustBundle .configMap }}
       - name: token-exchange-ca
         projected:
           sources:
+          {{- if .clusterTrustBundle }}
           - clusterTrustBundle:
-              name: {{ . | quote }}
+              name: {{ .clusterTrustBundle | quote }}
               optional: true
               path: ca.crt
+          {{- end }}
+          {{- if .configMap }}
+          - configMap:
+              name: {{ .configMap | quote }}
+              items:
+              - key: {{ required "atenetEgress.tokenExchangeCA.key is required" .key | quote }}
+                path: configmap-ca.crt
+          {{- end }}
+      {{- end }}
       {{- end }}
       {{- with .Values.atenetEgress.upstreamCABundle }}
       {{- if .configMap }}

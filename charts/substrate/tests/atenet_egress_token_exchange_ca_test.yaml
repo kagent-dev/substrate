@@ -69,7 +69,7 @@ tests:
               optional: true
               path: ca.crt
 
-- it: leaves the system roots alone when the name is empty
+- it: leaves the system roots alone when both names are empty
   set:
     atenetEgress.tokenExchangeCA.clusterTrustBundle: ""
   asserts:
@@ -97,3 +97,64 @@ tests:
       content:
         name: SSL_CERT_FILE
       any: true
+
+- it: adds the ConfigMap key next to the ClusterTrustBundle
+  set:
+    atenetEgress.tokenExchangeCA.configMap: sts-ca
+    atenetEgress.tokenExchangeCA.key: root.pem
+  asserts:
+  - documentIndex: 2
+    contains:
+      path: spec.template.spec.volumes
+      content:
+        name: token-exchange-ca
+        projected:
+          sources:
+          - clusterTrustBundle:
+              name: atenet-token-exchange-ca
+              optional: true
+              path: ca.crt
+          - configMap:
+              name: sts-ca
+              items:
+              - key: root.pem
+                path: configmap-ca.crt
+
+- it: trusts the ConfigMap alone when the ClusterTrustBundle name is empty
+  set:
+    atenetEgress.tokenExchangeCA.clusterTrustBundle: ""
+    atenetEgress.tokenExchangeCA.configMap: sts-ca
+  asserts:
+  - documentIndex: 2
+    contains:
+      path: spec.template.spec.volumes
+      content:
+        name: token-exchange-ca
+        projected:
+          sources:
+          - configMap:
+              name: sts-ca
+              items:
+              - key: ca.crt
+                path: configmap-ca.crt
+  - documentIndex: 2
+    contains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: SSL_CERT_DIR
+        value: /run/token-exchange-ca
+  - documentIndex: 2
+    contains:
+      path: spec.template.spec.containers[0].volumeMounts
+      content:
+        name: token-exchange-ca
+        mountPath: /run/token-exchange-ca
+        readOnly: true
+
+- it: fails when the ConfigMap has no key
+  set:
+    atenetEgress.tokenExchangeCA.configMap: sts-ca
+    atenetEgress.tokenExchangeCA.key: ""
+  asserts:
+  - failedTemplate:
+      errorMessage: atenetEgress.tokenExchangeCA.key is required
