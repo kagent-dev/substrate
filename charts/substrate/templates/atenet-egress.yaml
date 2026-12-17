@@ -85,13 +85,12 @@ data:
       gateways: catalog-api
 
     # POC: both sections are empty here. Their entries are stored in the
-    # database through the config API. backendOnly keeps the sections off
-    # every listener; sandboxes reach the catalog through the llm-internal
-    # and mcp-internal routes below.
+    # database through the config API. Each section attaches its routes to
+    # the listener of the internal bind below that it names.
     llm:
-      backendOnly: true
+      gateways: llm-internal
     mcp:
-      backendOnly: true
+      gateways: mcp-internal
 {{- end }}
 
     binds:
@@ -176,24 +175,6 @@ data:
 {{- include "substrate.egressPolicy" . | nindent 14 }}
       - protocol: HTTP
         routes:
-{{- if .Values.atenetEgress.catalog.enabled }}
-        # POC: sandboxes reach catalog models at http://llm.internal and
-        # catalog MCP entries at http://mcp.internal/<entry>/mcp.
-        - name: llm-internal
-          hostnames: [llm.internal]
-          backends:
-          - backend: llm:router
-          policies:
-            substrateEgress:
-{{- include "substrate.egressPolicy" . | nindent 14 }}
-        - name: mcp-internal
-          hostnames: [mcp.internal]
-          backends:
-          - backend: mcp:router
-          policies:
-            substrateEgress:
-{{- include "substrate.egressPolicy" . | nindent 14 }}
-{{- end }}
         - backends:
           - dynamic:
               target: '(destination.address.contains(":") ? "[" + destination.address + "]" : destination.address) + ":" + string(destination.port)'
@@ -204,6 +185,38 @@ data:
         tcpRoutes:
         - backends:
           - dynamic: {}
+{{- if .Values.atenetEgress.catalog.enabled }}
+      # POC: sandboxes reach catalog models at http://llm.internal and
+      # catalog MCP entries at http://mcp.internal/<entry>/mcp. A request
+      # is served by the listener whose hostname is its Host. The llm and
+      # mcp sections above bring the routes.
+      - name: llm-internal
+        hostname: llm.internal
+        protocol: HTTP
+        routes: []
+      - name: mcp-internal
+        hostname: mcp.internal
+        protocol: HTTP
+        routes: []
+
+    # POC: the egress policy on every route of the two listeners, so that
+    # only an actor allowed the name is served.
+    policies:
+    {{- range $name := list "llm-internal" "mcp-internal" }}
+    - name:
+        name: {{ $name }}-egress
+        namespace: ""
+      target:
+        gateway:
+          gatewayName: default
+          gatewayNamespace: default
+          listenerName: {{ $name }}
+      phase: route
+      policy:
+        substrateEgress:
+{{- include "substrate.egressPolicy" $ | nindent 10 }}
+    {{- end }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
