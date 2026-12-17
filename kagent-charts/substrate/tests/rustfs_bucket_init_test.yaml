@@ -1,0 +1,95 @@
+# Copyright 2026 The Agent Substrate Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# A Job's pod template is immutable. helm upgrade fails with "field is
+# immutable" if it patches the bucket Job in place, so the Job's name carries a
+# hash of its pod template. These cases pin that a template change renames the
+# Job, that an unchanged template keeps its name, and that the NetworkPolicy
+# still admits the renamed Job's pod.
+suite: RustFS bucket initialization Job
+templates:
+- rustfs.yaml
+release:
+  name: substrate
+  namespace: ate-system
+# Every input to the pod template is fixed here, so the pinned hash changes only
+# when the template itself does. Update it then: a renamed Job is the intent.
+set:
+  images:
+    awsCli: amazon/aws-cli:test
+tests:
+- it: names the Job after a hash of its pod template
+  documentSelector:
+    path: kind
+    value: Job
+  asserts:
+  - equal:
+      path: metadata.name
+      value: rustfs-bucket-init-0d4ba75e
+  - equal:
+      path: spec.template.metadata.labels.app
+      value: rustfs-bucket-init
+
+- it: keeps the default name when only an unrelated value changes
+  documentSelector:
+    path: kind
+    value: Job
+  set:
+    podLabels:
+      team: a
+  asserts:
+  - equal:
+      path: metadata.name
+      value: rustfs-bucket-init-0d4ba75e
+
+- it: renames the Job when the AWS CLI image changes
+  documentSelector:
+    path: kind
+    value: Job
+  set:
+    images:
+      awsCli: amazon/aws-cli:0.0.0
+  asserts:
+  - matchRegex:
+      path: metadata.name
+      pattern: ^rustfs-bucket-init-[0-9a-f]{8}$
+  - notEqual:
+      path: metadata.name
+      value: rustfs-bucket-init-0d4ba75e
+
+- it: renames the Job when the bucket credentials change
+  documentSelector:
+    path: kind
+    value: Job
+  set:
+    rustfs:
+      secretKey: rotated
+  asserts:
+  - notEqual:
+      path: metadata.name
+      value: rustfs-bucket-init-0d4ba75e
+
+- it: keeps the name within the 63-character Job name limit for a long release name
+  documentSelector:
+    path: kind
+    value: Job
+  release:
+    name: a-release-name-long-enough-to-reach-the-name-limit-53
+  asserts:
+  - matchRegex:
+      path: metadata.name
+      pattern: ^a-release-name-long-enough-to-reach-the-name-limit-53-[0-9a-f]{8}$
+  - matchRegex:
+      path: metadata.name
+      pattern: ^.{1,63}$

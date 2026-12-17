@@ -234,11 +234,13 @@ to preserve image ownership and permissions. Atelet refuses version 2 caches.
 Stop the actors on each node before deleting its old image cache
 (`/var/lib/ate/image-cache` by default). Atelet recreates it on startup.
 
-When upgrading an installation with RustFS enabled, delete its completed bucket
-initializer Job before running `helm upgrade`. The default Job name is
-`rustfs-bucket-init` in the release namespace. This update changes the AWS CLI
-image, and Kubernetes cannot patch an existing Job's pod template. Helm
-recreates the Job, which keeps the existing bucket and its contents.
+The RustFS bucket initializer Job's name now ends in a hash of its pod template,
+for example `rustfs-bucket-init-5104b5ed`. Kubernetes cannot patch an existing
+Job's pod template, so a release that changes it, such as a new AWS CLI image,
+used to need the Job deleted by hand before `helm upgrade`. Helm now replaces the
+Job under its new name and deletes the old one, including the `rustfs-bucket-init`
+Job from earlier releases. The Job only creates the bucket when it is missing,
+so the existing bucket and its contents are kept.
 
 The router now requires mTLS on ports 8443 and 8444. Set
 `atenetRouter.ingressAllowedSPIFFEIDs` to the client identities allowed to reach
