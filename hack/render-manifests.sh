@@ -33,6 +33,7 @@ PRESERVED_FILES=(
   ate-idp-server.yaml
   ate-controller.yaml
   ate-otel-config.yaml
+  ate-storage-config.yaml
   ate-system-namespace.yaml
   ate-system-networkpolicies.yaml
   atelet.yaml

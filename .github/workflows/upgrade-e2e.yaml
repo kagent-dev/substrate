@@ -81,6 +81,7 @@ jobs:
       ATE_ATENET_DATAPLANE: agentgateway
       E2E_ATENET_DATAPLANE: agentgateway
       ARTIFACTS: ${{ github.workspace }}/_artifacts
+      DOCKERHUB_MIRROR: https://mirror.gcr.io
     steps:
     - name: Checkout the release under test
       uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -91,6 +92,8 @@ jobs:
       with:
         ref: ${{ matrix.target.from }}
         path: old
+    - name: Configure Docker Hub mirror
+      run: new/.github/scripts/configure-docker-mirror.sh
     - name: Setup Go
       uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
       with:

@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 
+	"go.ate.dev/substrate/cmd/atelet/internal/actordirs"
+	"go.ate.dev/substrate/cmd/atelet/internal/trash"
 	"go.ate.dev/substrate/internal/actorlock"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -116,12 +118,23 @@ type Store interface {
 // cancels it and waits for it to stop, or leaves it alone (-). A Checkpoint or
 // PromoteSnapshot cancels once it commits its snapshot, and Terminate cancels
 // in Forget, once the workload is gone. A canceled report is neither sent nor
-// retried, though an attempt under way finishes.
+// retried, though an attempt under way finishes. A Checkpoint retry whose
+// snapshot is committed already and that finds no local snapshot kept
+// (CommittedCheckpointState) makes the detach report due again instead, as
+// DetachActor does.
 //
 //	RPC                   upload in progress  detach in progress  report due
 //	Run, Restore          -                   waits               -
-//	deferred Checkpoint   -                   waits               cancels
-//	immediate Checkpoint  cancels             waits               cancels
+//	deferred Checkpoint   -                   waits               cancels, or
+//	                                                              makes one due
+//	                                                              on a retry
+//	                                                              with no local
+//	                                                              snapshot
+//	immediate Checkpoint  cancels             waits               cancels, or
+//	                                                              makes one due
+//	                                                              on a retry
+//	                                                              with no local
+//	                                                              snapshot
 //	PromoteSnapshot       waits if the same   waits               cancels if a
 //	                      snapshot, else                          local snapshot
 //	                      cancels                                 is kept
@@ -211,6 +224,12 @@ type Tracker struct {
 	foregroundMu sync.Mutex
 	// waiting reports that Wait has begun.
 	waiting bool
+
+	// trash retires superseded local snapshots and actor files asynchronously.
+	// Nil removes them synchronously.
+	trash *trash.Reaper
+	// actorDirs removes actor directories during detach and pre-reboot cleanup.
+	actorDirs *actordirs.Manager
 
 	// locks holds each actor's state lock. Short critical sections on an
 	// actor, including its snapshot state file I/O, hold that actor's lock, so
@@ -322,6 +341,15 @@ func WithReportWorkers(n int) Option {
 func WithReportGiveUpAfter(d time.Duration) Option {
 	return func(t *Tracker) {
 		t.reporting.giveUpAfter = d
+	}
+}
+
+// WithTrashReaper configures the reaper used to retire superseded local
+// snapshots and detached actor directories asynchronously.
+func WithTrashReaper(r *trash.Reaper) Option {
+	return func(t *Tracker) {
+		t.trash = r
+		t.actorDirs = actordirs.New(r)
 	}
 }
 

@@ -86,6 +86,8 @@ Agent Substrate has reached 1.0. We are committed to compatibility and stability
 
 Currently we aim to support the [latest stable release](https://kubernetes.io/releases/) of Kubernetes, and the previous minor release.
 
+See [Cluster requirements](docs/guides/operator-install.md#cluster-requirements) for the minimum version and the Kubernetes APIs Agent Substrate needs.
+
 ## Community
 
 For announcements, technical discussions, and community support, please join
@@ -117,7 +119,7 @@ linked `ready-for-pr` issue will be closed without review.
 
 To quickly set up the complete environment:
 
-1. Make sure you have [Go](https://go.dev/doc/install), [`kubectl`](https://kubernetes.io/docs/tasks/tools/), and [`docker`](https://www.docker.com/) installed and configured on your dev machine. We will automatically manage other dependencies via Go, including [`kind`](https://kind.sigs.k8s.io/).
+1. Make sure you have [Go](https://go.dev/doc/install), [`kubectl`](https://kubernetes.io/docs/tasks/tools/), and [`docker`](https://www.docker.com/) with the [buildx plugin](https://github.com/docker/buildx#installing) installed and configured on your dev machine. We will automatically manage other dependencies via Go, including [`kind`](https://kind.sigs.k8s.io/).
    A Linux host that will run more than about a thousand sandboxes also needs a larger kernel neighbor table (`net.ipv4.neigh.default.gc_thresh1/2/3` = 4096/16384/32768); `hack/create-kind-cluster.sh` warns when the host is at the default of 1024.
 
 2. Run the following steps:

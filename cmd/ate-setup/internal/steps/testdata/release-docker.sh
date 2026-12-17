@@ -15,6 +15,10 @@
 # limitations under the License.
 
 set -o errexit -o nounset -o pipefail
+# PublishReleaseImages checks for the buildx plugin before it builds.
+if [ "${1:-} ${2:-}" = "buildx version" ]; then
+  exit 0
+fi
 printf '%s\n' "$@" >"${RELEASE_TEST_DOCKER_ARGS}"
 # Stop before any build or registry access.
 exit 17

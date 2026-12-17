@@ -50,8 +50,14 @@ within about 5 seconds.
 > `kubectl ate get egress-policy <actor-name> -a <atespace> -o yaml`.
 
 The egress gateway caches each actor's policy for `--egress-policy-cache-ttl`
-(10s by default). A policy change applies to new requests and connections at
-the gateway within that time.
+(10s by default), and Envoy caches effect-free `https` policy evaluations per
+actor for `--egress-pep-cache-ttl` (5s by default in `ate-setup`). A policy
+change applies to new connections and cleartext HTTP within the gateway cache
+TTL (10s), and to MITM HTTPS requests within the combined TTL (15s by default).
+Requests allowed locally by Envoy skip `ext_proc`, so they do not appear in
+`atenet-egress`'s OTLP router metrics (`atenet.router.route.duration`,
+`rpc.server.call.duration`) and are counted under `ate_egress.*` on Envoy's
+admin stats endpoint instead.
 
 > [!WARNING]
 > Best practice is to name each actor with a UUID and never reuse an actor's
@@ -79,7 +85,7 @@ cannot reach the collector until the actor has an `http` egress rule for it. See
 | any | Other HTTP upgrades | Blocked. An `h2c` upgrade offer is ignored, and the request is served over HTTP/1.1. | atunnel -> egress gateway | `403 Forbidden` |
 | any | Standard HTTP(S) CONNECT (forward-proxy tunnel) | Blocked | atunnel -> egress gateway | `403 Forbidden` |
 | 53 | DNS to the sandbox's gateway | Allowed for hostnames matching the actor's egress policy | sandbox DNS relay -> worker pod's resolvers | `NXDOMAIN` |
-| any | Any other TCP | Blocked | atunnel -> egress gateway | A client that sends first gets `400 Bad Request` before the connection closes. If the client waits for the server to speak first, the connection closes after about 1 second with no data. Only the gateway logs the refusal. |
+| any | Any other TCP | Blocked | atunnel -> egress gateway | A client that sends first gets `400 Bad Request` before the connection closes. If the client waits for the server to speak first, the connection closes after about 5 seconds with no data. Only the gateway logs the refusal. |
 
 See [Refusal responses and policy changes](#refusal-responses-and-policy-changes)
 for policy-refresh semantics and the distinction between DNS refusals and HTTP

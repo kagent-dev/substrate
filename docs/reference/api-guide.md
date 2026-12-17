@@ -551,13 +551,12 @@ a `Snapshot` with the following fields:
     the snapshot's rootfs and volume data while booting the guest fresh under the
     `defaultRuntime` of that class on the new worker.
   - A local checkpoint first tries compatible workers on its attached node.
-    If that fails, `ResumeActor` checks capacity without the node and runtime
-    restrictions. When that capacity exists, it detaches the checkpoint and
-    retries placement. Detach uploads it if needed, deletes the local files,
-    and releases the binding. The retry prefers compatible workers before
-    using the durable fallback above. A detach error leaves the actor attached,
-    unless its node was deleted. See [`ResumeActor`](#resumeactor) for that
-    case.
+    If none has room, `ResumeActor` searches all nodes, preferring compatible
+    workers before using the durable fallback above. When it finds one, it
+    detaches the checkpoint before assigning that worker: detach uploads the
+    checkpoint if needed, deletes the local files, and releases the binding.
+    A detach error leaves the actor attached, unless its node was deleted. See
+    [`ResumeActor`](#resumeactor) for that case.
 
   A snapshot without `sandboxRuntime` or with `SNAPSHOT_FIDELITY_ROOTFS` or
   `SNAPSHOT_FIDELITY_VOLUMES` imposes no runtime-version placement constraint.
@@ -646,21 +645,10 @@ metadata:
     sandboxconfig.ate.dev/is-class-default: "true"
 spec:
   sandboxClass: gvisor
-  defaultVersion: v8
+  defaultVersion: v9
   versions:
-  - name: v6
-    state: Enabled
-    assets:
-      amd64:
-        gvisor:
-          url: "gs://gvisor/releases/release/20261026.0/x86_64/gvisor.tar.zstd"
-          sha256: "708afc62f2ee82d19930c703e85f9dab4f27a78c0aec40c0f55eb1040107f1a7"
-      arm64:
-        gvisor:
-          url: "gs://gvisor/releases/release/20261026.0/aarch64/gvisor.tar.zstd"
-          sha256: "6257e49955f13e6caceb2c4181c5dc5406c460e805940c944e67ad65553f5b02"
   - name: v7
-    state: Enabled
+    state: Disabled
     assets:
       amd64:
         gvisor:
@@ -670,17 +658,17 @@ spec:
         gvisor:
           url: "gs://gvisor/releases/release/20261102.0/aarch64/gvisor.tar.zstd"
           sha256: "f702ae92ad7a0c4134be34ca23f52966dbb696db0c0f5b8ec439210ab2cd7c6a"
-  - name: v8
+  - name: v9
     state: Enabled
     assets:
       amd64:
         gvisor:
-          url: "gs://gvisor/releases/nightly/2026-12-02/x86_64/gvisor.tar.zstd"
-          sha256: "e4bb791370872192ea91211a5d9f0e7b3cb6d55248c1168ce82dd76ffef73e64"
+          url: "gs://gvisor/releases/release/20261207.3/x86_64/gvisor.tar.zstd"
+          sha256: "726ecf696617ed84779827efee8ba56c232c96b3954ed8e8dbbfca572c309b14"
       arm64:
         gvisor:
-          url: "gs://gvisor/releases/nightly/2026-12-02/aarch64/gvisor.tar.zstd"
-          sha256: "54c4357298d1f12122b6cc18078ecf7b5cc1ac2ee1ef7032f170cb6e7c5ef75d"
+          url: "gs://gvisor/releases/release/20261207.3/aarch64/gvisor.tar.zstd"
+          sha256: "b5eb766639dff6594dc1f86d995891f677c6dff0cf7bb09a4879dd6c03260d63"
 ```
 
 ### MicroVM SandboxConfig
@@ -793,7 +781,7 @@ Replaces the mutable fields of an existing actor with the ones in the request (`
     *   `actor`: `Actor` — the complete replacement actor. `metadata.atespace` and `metadata.name` identify the resource; `metadata.uid` and `metadata.version` are **required** preconditions. `metadata` and `status` are server-owned and whatever the request carries in them is ignored. `source_tag` is immutable.
     *   `actor_template` may change only while the actor is `SUSPENDED`. The new template must declare the same volumes and volume mounts. Once the actor owns an external snapshot, the new template must also store snapshots under the same location: its `snapshotConfig.storageLocation` with the `PerTemplateSnapshotLocation` preview gate, otherwise ate-api-server's `--snapshot-location` (see [Snapshot Storage Layout](#snapshot-storage-layout)).
     *   `worker_selector` may be updated or cleared (`nil`) in any state, but not while another operation is changing the actor. The updated selector takes effect on the next `ResumeActor`.
-    *   A suspended actor with a local snapshot is initially pinned to its node (see `locality` in [Snapshot Storage Layout](#snapshot-storage-layout)). `ResumeActor` first looks for a worker there matching the template and actor selectors. If none is available but a worker satisfies the remaining constraints without node or runtime restrictions, resume detaches the checkpoint and retries placement. If no eligible worker has room, it returns `RESOURCE_EXHAUSTED`. If at least one worker on any node is eligible and the actor is larger than each of them, it returns `FAILED_PRECONDITION`.
+    *   A suspended actor with a local snapshot is initially pinned to its node (see `locality` in [Snapshot Storage Layout](#snapshot-storage-layout)). `ResumeActor` first looks for a worker there that matches the template and actor selectors and can restore the snapshot's memory state. If none has room, it looks for a worker on any node, including one there that cannot restore the memory state, and detaches the checkpoint before it assigns that worker. If no eligible worker has room, it returns `RESOURCE_EXHAUSTED`. If at least one worker on any node is eligible and the actor is larger than each of them, it returns `FAILED_PRECONDITION`.
 *   **Response:** the updated `Actor`.
 *   **Errors:** `INVALID_ARGUMENT` if `uid` or `version` is unset, or if the request changes an immutable field (including by leaving one unset). `FAILED_PRECONDITION` if the actor is marked for deletion or if a change to `actor_template` breaks one of the rules above. `ABORTED` if either guard no longer matches the stored resource, or while another operation is changing the actor (retry the same request).
 
