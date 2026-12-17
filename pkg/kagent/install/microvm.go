@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"cloud.google.com/go/storage"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -34,6 +35,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/yaml"
 
 	atev1 "go.ate.dev/substrate/api/infra/k8s/ate/v1"
@@ -49,6 +51,10 @@ const (
 	microVMSandboxConfig = "microvm"
 	rustfsService        = "rustfs"
 	rustfsPort           = 9000
+
+	// bucketPollInterval spaces the HeadBucket calls while the chart's bucket
+	// Job creates the RustFS bucket.
+	bucketPollInterval = 2 * time.Second
 )
 
 // assetTarget is where the microVM assets are staged. endpoint, region and
@@ -264,6 +270,28 @@ func (b *s3Bucket) put(ctx context.Context, object string, r io.Reader) error {
 	return b.store.PutObject(ctx, b.name, object, r)
 }
 
+// bucketHeader is the one S3 call waitForBucket makes.
+type bucketHeader interface {
+	HeadBucket(ctx context.Context, in *s3.HeadBucketInput, opts ...func(*s3.Options)) (*s3.HeadBucketOutput, error)
+}
+
+// waitForBucket blocks until the bundled RustFS bucket exists. The chart
+// creates it from a Job, and Helm reports that Job ready once its pod runs,
+// not once it completes. Uploading before the Job finishes fails with
+// NoSuchBucket. The Job's name changes with its pod template, so the wait
+// asks RustFS for the bucket rather than watching the Job.
+func waitForBucket(ctx context.Context, client bucketHeader, bucket string, interval, timeout time.Duration) error {
+	var lastErr error
+	err := wait.PollUntilContextTimeout(ctx, interval, timeout, true, func(ctx context.Context) (bool, error) {
+		_, lastErr = client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(bucket)})
+		return lastErr == nil, nil
+	})
+	if err != nil {
+		return fmt.Errorf("waiting for RustFS bucket %s, which the chart's rustfs-bucket-init Job creates: %w (last error: %v)", bucket, err, lastErr)
+	}
+	return nil
+}
+
 type gcsBucket struct {
 	*storage.BucketHandle
 }
@@ -310,6 +338,10 @@ func (in *Installer) assetStore(ctx context.Context, t assetTarget) (assetBucket
 			UsePathStyle: true,
 			Credentials:  credentials.NewStaticCredentialsProvider(access, secret, ""),
 		})
+		if err := waitForBucket(ctx, client, t.bucket, bucketPollInterval, in.opts.Timeout.Duration); err != nil {
+			stop()
+			return nil, nil, err
+		}
 		return newS3Bucket(client, t.bucket), stop, nil
 	case ObjectStoreS3:
 		var opts []func(*awsconfig.LoadOptions) error
