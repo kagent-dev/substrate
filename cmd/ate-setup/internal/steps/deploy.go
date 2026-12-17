@@ -99,6 +99,12 @@ func (e *Env) DeployAteSystem(ctx context.Context, opts DeployOptions) error {
 	if err := e.checkEgressUpstreamCABundle(ctx); err != nil {
 		return err
 	}
+	// The envoy-dataplane image is built only after most of the system is
+	// applied, so a missing docker buildx would otherwise leave a partial
+	// install.
+	if err := e.requireEnvoyDataplaneBuild(ctx); err != nil {
+		return err
+	}
 	if err := e.requireNoWorkerPods(ctx); err != nil {
 		return err
 	}
@@ -138,10 +144,13 @@ func (e *Env) DeployAteSystem(ctx context.Context, opts DeployOptions) error {
 		return err
 	}
 
-	// Ahead of the bundle below, for the same reason as the namespace: every
-	// workload pulls this ConfigMap in via envFrom, and a container whose
+	// Ahead of the bundle below, for the same reason as the namespace: the
+	// workloads pull these ConfigMaps in via envFrom, and a container whose
 	// envFrom target is missing will not start.
 	if err := e.applyOtelConfig(ctx); err != nil {
+		return err
+	}
+	if err := e.applyStorageConfig(ctx); err != nil {
 		return err
 	}
 
@@ -435,6 +444,9 @@ func (e *Env) DeployAteAPIServer(ctx context.Context) error {
 	if err := e.applyOtelConfig(ctx); err != nil {
 		return err
 	}
+	if err := e.applyStorageConfig(ctx); err != nil {
+		return err
+	}
 	if err := e.applyOtelEndpointOverride(ctx); err != nil {
 		return err
 	}
@@ -620,6 +632,9 @@ func (e *Env) DeployAtelet(ctx context.Context) error {
 	if err := e.applyOtelConfig(ctx); err != nil {
 		return err
 	}
+	if err := e.applyStorageConfig(ctx); err != nil {
+		return err
+	}
 	if err := e.applyOtelEndpointOverride(ctx); err != nil {
 		return err
 	}
@@ -660,6 +675,9 @@ func (e *Env) DeployAtenet(ctx context.Context) error {
 	// The router and the credential provider are applied ahead of the egress
 	// gateway, so check its upstream CA bundle before any of them.
 	if err := e.checkEgressUpstreamCABundle(ctx); err != nil {
+		return err
+	}
+	if err := e.requireEnvoyDataplaneBuild(ctx); err != nil {
 		return err
 	}
 	if err := e.EnsureCRDs(ctx); err != nil {
