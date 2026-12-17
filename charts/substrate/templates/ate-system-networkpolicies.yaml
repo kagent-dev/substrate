@@ -185,6 +185,19 @@ spec:
     ports:
     - protocol: TCP
       port: https
+{{- if .Values.atenetEgress.catalog.enabled }}
+  # POC: the gateway's config API, for the pods that manage its catalog.
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ .Values.atenetEgress.catalog.apiClients.namespace | quote }}
+      podSelector:
+        matchLabels:
+          {{- toYaml .Values.atenetEgress.catalog.apiClients.podLabels | nindent 10 }}
+    ports:
+    - protocol: TCP
+      port: config-api
+{{- end }}
 ---
 # Metrics and health endpoints. Kubelet probes come from the node and scrapers
 # run in whatever namespace the monitoring stack uses (GKE Managed Prometheus,

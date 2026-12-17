@@ -45,6 +45,9 @@ type Relay struct {
 	listenPacket func(network, address string) (net.PacketConn, error)
 
 	metrics *metrics
+
+	// staticHosts are the names the relay answers itself; see SetStaticHosts.
+	staticHosts staticHosts
 }
 
 // NewRelay reads nameservers from resolvConfPath and forwards to each on port 53.
@@ -110,8 +113,21 @@ func NewRelayForUpstreams(upstreams []string) (*Relay, error) {
 	}, nil
 }
 
+// SetStaticHosts makes the relay answer an A question for each of names with
+// a fixed dummy address instead of asking a resolver, when the actor's egress
+// policy allows the name. It is for names the egress gateway serves itself.
+// Call it before the relay serves.
+func (r *Relay) SetStaticHosts(names []string) error {
+	hosts, err := newStaticHosts(names)
+	if err != nil {
+		return err
+	}
+	r.staticHosts = hosts
+	return nil
+}
+
 // serveOn serves DNS on netC's sockets, which the caller has already bound,
 // and dials upstreams with netC's dialer.
 func (r *Relay) serveOn(ctx context.Context, netC *netConn, policy PolicySource) (*Server, error) {
-	return newServer(ctx, &serverConfig{upstreams: r.upstreams, policy: policy, metrics: r.metrics}, netC)
+	return newServer(ctx, &serverConfig{upstreams: r.upstreams, policy: policy, metrics: r.metrics, staticHosts: r.staticHosts}, netC)
 }
