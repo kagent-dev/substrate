@@ -346,7 +346,7 @@ tests:
       content:
         protocol: TCP
         port: statusz
-- it: allows the named bucket initialization job to reach RustFS
+- it: allows the bucket initialization job to reach RustFS
   template: rustfs.yaml
   documentSelector:
     path: kind
@@ -360,7 +360,7 @@ tests:
       content:
         podSelector:
           matchLabels:
-            batch.kubernetes.io/job-name: custom-rustfs-bucket-init
+            app: rustfs-bucket-init
   - equal:
       path: spec.ingress[0].ports
       value:

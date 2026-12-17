@@ -35,9 +35,11 @@ spec:
           values:
           - ate-api-server
           - atelet
+    # The bucket Job's name changes with its pod template, so select its pod
+    # by label rather than by the job-name label Kubernetes sets.
     - podSelector:
         matchLabels:
-          batch.kubernetes.io/job-name: rustfs-bucket-init
+          app: rustfs-bucket-init
     ports:
     - protocol: TCP
       port: api
@@ -102,7 +104,7 @@ spec:
         fsGroup: 10001
       containers:
       - name: rustfs
-        image: rustfs/rustfs:1.0.3@sha256:9ca9559533b537d10482fe923288b676ad08f92a7069d9a17327fbae3cab688b
+        image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
         resources:
           limits:
             cpu: "1"
@@ -140,17 +142,25 @@ spec:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: rustfs-bucket-init
+  # A Job's pod template is immutable, so helm upgrade cannot patch it in place.
+  # The name ends in a hash of the template: a changed template (a new AWS CLI
+  # image, credentials, or resources) renders a Job with a new name, and Helm
+  # deletes the old one instead of failing the upgrade. The bucket step is
+  # idempotent, so the rerun keeps the existing bucket and its contents.
+  name: rustfs-bucket-init-5104b5ed
   namespace: ate-system
 spec:
   backoffLimit: 10
   template:
+    metadata:
+      labels:
+        app: rustfs-bucket-init
     spec:
       restartPolicy: OnFailure
       serviceAccountName: rustfs
       containers:
       - name: create-bucket
-        image: amazon/aws-cli:2.38.5@sha256:c8156a0e74e13929a42d7e60f0d4e14e7d28d980cd21822505d4bff80e5460c1
+        image: amazon/aws-cli:2.44.2@sha256:8e55a5c3781f1955396e0192a05385a2f654796a17f77dee5180ea34a7dac315
         resources:
           limits:
             cpu: 500m
