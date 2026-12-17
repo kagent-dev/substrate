@@ -115,56 +115,22 @@ spec:
       - name: data
         persistentVolumeClaim:
           claimName: {{ include "substrate.fullname" (list "rustfs-data" .) }}
+{{- $bucketInitPod := include "substrate.rustfsBucketInitPod" . }}
 ---
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ include "substrate.fullname" (list "rustfs-bucket-init" .) }}
+  # A Job's pod template is immutable, so helm upgrade cannot patch it in place.
+  # The name ends in a hash of the template: a changed template (a new AWS CLI
+  # image, credentials, or resources) renders a Job with a new name, and Helm
+  # deletes the old one instead of failing the upgrade. The bucket step is
+  # idempotent, so the rerun keeps the existing bucket and its contents.
+  name: {{ printf "%s-%s" (include "substrate.fullname" (list "rustfs-bucket-init" .) | trunc 54 | trimSuffix "-") ($bucketInitPod | sha256sum | trunc 8) }}
   namespace: {{ .Release.Namespace }}
 spec:
   backoffLimit: 10
   template:
-    spec:
-      restartPolicy: OnFailure
-      serviceAccountName: {{ include "substrate.fullname" (list "rustfs" .) }}
-      {{- with .Values.rustfs.nodeSelector }}
-      nodeSelector:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with include "substrate.imagePullSecrets" . }}{{- . | nindent 6 }}{{- end }}
-      containers:
-      - name: create-bucket
-        image: {{ include "substrate.thirdPartyImage" (list .Values.images.awsCli .) }}
-        resources:
-{{ toYaml .Values.rustfs.bucketInit.resources | indent 10 }}
-        env:
-        - name: AWS_ACCESS_KEY_ID
-          value: {{ .Values.rustfs.accessKey | quote }}
-        - name: AWS_SECRET_ACCESS_KEY
-          value: {{ .Values.rustfs.secretKey | quote }}
-        - name: AWS_REGION
-          value: us-east-1
-        - name: AWS_ENDPOINT_URL
-          value: http://{{ include "substrate.fullname" (list "rustfs" .) }}.{{ .Release.Namespace }}.svc:9000
-        command:
-        - /bin/sh
-        - -c
-        - |
-          set -e
-          for i in $(seq 1 60); do
-            if aws s3api head-bucket --bucket {{ .Values.rustfs.bucket }} 2>/dev/null; then
-              echo "bucket {{ .Values.rustfs.bucket }} already exists"
-              exit 0
-            fi
-            if aws s3api create-bucket --bucket {{ .Values.rustfs.bucket }} 2>/dev/null; then
-              echo "bucket {{ .Values.rustfs.bucket }} created"
-              exit 0
-            fi
-            echo "waiting for rustfs to become available... ($i/60)"
-            sleep 2
-          done
-          echo "timed out waiting for rustfs"
-          exit 1
+    {{- $bucketInitPod | nindent 4 }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -186,10 +152,59 @@ spec:
           values:
           - ate-api-server
           - atelet
+    # The bucket Job's name changes with its pod template, so select its pod
+    # by label rather than by the job-name label Kubernetes sets.
     - podSelector:
         matchLabels:
-          batch.kubernetes.io/job-name: {{ include "substrate.fullname" (list "rustfs-bucket-init" .) }}
+          app: rustfs-bucket-init
     ports:
     - protocol: TCP
       port: api
 {{- end }}
+
+{{- define "substrate.rustfsBucketInitPod" -}}
+metadata:
+  labels:
+    app: rustfs-bucket-init
+spec:
+  restartPolicy: OnFailure
+  serviceAccountName: {{ include "substrate.fullname" (list "rustfs" .) }}
+  {{- with .Values.rustfs.nodeSelector }}
+  nodeSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with include "substrate.imagePullSecrets" . }}{{- . | nindent 2 }}{{- end }}
+  containers:
+  - name: create-bucket
+    image: {{ include "substrate.thirdPartyImage" (list .Values.images.awsCli .) }}
+    resources:
+{{ toYaml .Values.rustfs.bucketInit.resources | indent 6 }}
+    env:
+    - name: AWS_ACCESS_KEY_ID
+      value: {{ .Values.rustfs.accessKey | quote }}
+    - name: AWS_SECRET_ACCESS_KEY
+      value: {{ .Values.rustfs.secretKey | quote }}
+    - name: AWS_REGION
+      value: us-east-1
+    - name: AWS_ENDPOINT_URL
+      value: http://{{ include "substrate.fullname" (list "rustfs" .) }}.{{ .Release.Namespace }}.svc:9000
+    command:
+    - /bin/sh
+    - -c
+    - |
+      set -e
+      for i in $(seq 1 60); do
+        if aws s3api head-bucket --bucket {{ .Values.rustfs.bucket }} 2>/dev/null; then
+          echo "bucket {{ .Values.rustfs.bucket }} already exists"
+          exit 0
+        fi
+        if aws s3api create-bucket --bucket {{ .Values.rustfs.bucket }} 2>/dev/null; then
+          echo "bucket {{ .Values.rustfs.bucket }} created"
+          exit 0
+        fi
+        echo "waiting for rustfs to become available... ($i/60)"
+        sleep 2
+      done
+      echo "timed out waiting for rustfs"
+      exit 1
+{{- end -}}
