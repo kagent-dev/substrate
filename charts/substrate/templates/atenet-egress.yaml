@@ -31,6 +31,16 @@ metadata:
 data:
   config.yaml: |
     # yaml-language-server: $schema=https://agentgateway.dev/schema/config
+{{- if .Values.atenetEgress.catalog.enabled }}
+    # POC: the catalog of models and MCP servers lives in PostgreSQL and is
+    # laid over this file. This file stays read-only.
+    config:
+      database:
+        url: $AGW_DATABASE_URL
+        maxConnections: {{ .Values.atenetEgress.catalog.maxConnections }}
+      storage:
+        mode: hybrid
+{{- end }}
     frontendPolicies:
       connect:
         mode: tunnel
@@ -59,6 +69,30 @@ data:
           cert: /run/servicedns.podcert.ate.dev/credential-bundle.pem
           key: /run/servicedns.podcert.ate.dev/credential-bundle.pem
           root: /run/actor-id-ca-certs/ca.crt
+{{- if .Values.atenetEgress.catalog.enabled }}
+      # POC: the catalog API. The ui section below serves the gateway's
+      # /api/config REST API here, without the admin server's other
+      # endpoints. This gateway answers plain requests, unlike the tunnel
+      # front door above. It has no sign-in yet: the NetworkPolicy admits
+      # only atenetEgress.catalog.apiClients.
+      catalog-api:
+        port: 15010
+        frontendPolicies:
+          connect:
+            mode: deny
+
+    ui:
+      gateways: catalog-api
+
+    # POC: both sections are empty here. Their entries are stored in the
+    # database through the config API. backendOnly keeps the sections off
+    # every listener; sandboxes reach the catalog through the llm-internal
+    # and mcp-internal routes below.
+    llm:
+      backendOnly: true
+    mcp:
+      backendOnly: true
+{{- end }}
 
     binds:
     - mode: internal
@@ -142,6 +176,24 @@ data:
 {{- include "substrate.egressPolicy" . | nindent 14 }}
       - protocol: HTTP
         routes:
+{{- if .Values.atenetEgress.catalog.enabled }}
+        # POC: sandboxes reach catalog models at http://llm.internal and
+        # catalog MCP entries at http://mcp.internal/<entry>/mcp.
+        - name: llm-internal
+          hostnames: [llm.internal]
+          backends:
+          - backend: llm:router
+          policies:
+            substrateEgress:
+{{- include "substrate.egressPolicy" . | nindent 14 }}
+        - name: mcp-internal
+          hostnames: [mcp.internal]
+          backends:
+          - backend: mcp:router
+          policies:
+            substrateEgress:
+{{- include "substrate.egressPolicy" . | nindent 14 }}
+{{- end }}
         - backends:
           - dynamic:
               target: '(destination.address.contains(":") ? "[" + destination.address + "]" : destination.address) + ":" + string(destination.port)'
@@ -210,9 +262,25 @@ spec:
         - name: SSL_CERT_DIR
           value: /run/token-exchange-ca
         {{- end }}
+{{- if .Values.atenetEgress.catalog.enabled }}
+        - name: AGW_DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: {{ required "atenetEgress.catalog.connectionStringSecretRef.name is required" .Values.atenetEgress.catalog.connectionStringSecretRef.name | quote }}
+              key: {{ .Values.atenetEgress.catalog.connectionStringSecretRef.key | quote }}
+        {{- with .Values.atenetEgress.catalog.credentialsSecret }}
+        envFrom:
+        - secretRef:
+            name: {{ . | quote }}
+        {{- end }}
+{{- end }}
         ports:
         - name: https
           containerPort: 8443
+{{- if .Values.atenetEgress.catalog.enabled }}
+        - name: config-api
+          containerPort: 15010
+{{- end }}
         - name: readiness
           containerPort: 15021
         - name: stats
@@ -249,6 +317,18 @@ spec:
           mountPath: /run/token-exchange-ca
           readOnly: true
         {{- end }}
+{{- if .Values.atenetEgress.catalog.enabled }}
+        {{- if .Values.atenetEgress.catalog.clientCertificate.enabled }}
+        - name: postgres
+          mountPath: /run/postgres.podcert.ate.dev
+          readOnly: true
+        {{- end }}
+        {{- if .Values.atenetEgress.catalog.credentialsSecret }}
+        - name: catalog-secrets
+          mountPath: /run/catalog-secrets
+          readOnly: true
+        {{- end }}
+{{- end }}
         {{- if .Values.atenetEgress.upstreamCABundle.configMap }}
         # A directory mount, not subPath, so the kubelet updates the file in place.
         - name: egress-upstream-ca
@@ -316,6 +396,24 @@ spec:
           {{- end }}
       {{- end }}
       {{- end }}
+{{- if .Values.atenetEgress.catalog.enabled }}
+      {{- if .Values.atenetEgress.catalog.clientCertificate.enabled }}
+      - name: postgres
+        projected:
+          sources:
+          - podCertificate:
+              signerName: postgres.podcert.ate.dev/identity
+              keyType: ECDSAP256
+              credentialBundlePath: {{ printf "%s.pem" .Values.atenetEgress.catalog.clientCertificate.username | quote }}
+              userAnnotations:
+                postgres.podcert.ate.dev/username: {{ .Values.atenetEgress.catalog.clientCertificate.username | quote }}
+      {{- end }}
+      {{- with .Values.atenetEgress.catalog.credentialsSecret }}
+      - name: catalog-secrets
+        secret:
+          secretName: {{ . | quote }}
+      {{- end }}
+{{- end }}
       {{- with .Values.atenetEgress.upstreamCABundle }}
       {{- if .configMap }}
       - name: egress-upstream-ca
@@ -342,3 +440,9 @@ spec:
     port: 443
     targetPort: https
     protocol: TCP
+{{- if .Values.atenetEgress.catalog.enabled }}
+  - name: config-api
+    port: 15000
+    targetPort: config-api
+    protocol: TCP
+{{- end }}

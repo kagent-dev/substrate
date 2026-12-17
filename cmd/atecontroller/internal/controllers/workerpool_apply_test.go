@@ -17,6 +17,7 @@ package controllers
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1367,5 +1368,22 @@ func TestWorkerPodTemplateGolden(t *testing.T) {
 			}
 			testgolden.Check(t, testCase.goldenFile, append(renderedTemplate, '\n'))
 		})
+	}
+}
+
+func TestBuildDeploymentApplyConfigPassesDNSStaticHosts(t *testing.T) {
+	build := func(hosts ...string) []string {
+		return buildDeploymentApplyConfig(testWorkerPoolApplyConfig(nil), workerOTelSettings{}, WorkerPprofSettings{}, installdefaults.SystemNamespace, installdefaults.AteletServiceAccount, installdefaults.RouterServiceAccount, egresspolicy.DNSEgressPolicyEnforceInAtunnel, nil, hosts...).
+			Spec.Template.Spec.Containers[0].Args
+	}
+
+	if args := build("llm.internal", "mcp.internal"); !slices.Contains(args, "--dns-static-hosts=llm.internal,mcp.internal") {
+		t.Errorf("args = %v, want --dns-static-hosts=llm.internal,mcp.internal", args)
+	}
+	// A worker image that predates the flag exits on it, so none is passed.
+	for _, arg := range build() {
+		if strings.HasPrefix(arg, "--dns-static-hosts") {
+			t.Errorf("args hold %q with no static hosts configured", arg)
+		}
 	}
 }

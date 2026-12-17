@@ -63,6 +63,8 @@ type dnsHandler struct {
 	limiter *limiter
 	allow   queryPolicy
 	metrics *metrics
+	// staticHosts are the names the relay answers itself. Nil answers none.
+	staticHosts staticHosts
 }
 
 func newDNSHandler(pending *pendingRequests, lim *limiter, allow queryPolicy, metrics *metrics) *dnsHandler {
@@ -78,8 +80,9 @@ func newDNSHandler(pending *pendingRequests, lim *limiter, allow queryPolicy, me
 }
 
 // onRequestCommon checks packet structure and policy, returning actionDrop,
-// actionReply (with a synthesized error response), or actionForward (with an
-// uncompressed query) along with the parsed header and canonicalized question.
+// actionReply (with a synthesized error response, or the answer for a static
+// host), or actionForward (with an uncompressed query) along with the parsed
+// header and canonicalized question.
 func (h *dnsHandler) onRequestCommon(raw []byte) (dnsmessage.Header, dnsmessage.Question, action) {
 	if !protocol.RequestSanityCheck(raw) {
 		return dnsmessage.Header{}, dnsmessage.Question{}, action{kind: actionDrop}
@@ -124,6 +127,14 @@ func (h *dnsHandler) onRequestCommon(raw []byte) (dnsmessage.Header, dnsmessage.
 		return hdr, dnsmessage.Question{}, action{
 			kind:    actionReply,
 			payload: protocol.NXDomainPacket(hdr, q),
+		}
+	}
+
+	// No resolver knows a static host, so the relay answers for it.
+	if h.staticHosts.has(cq) {
+		return hdr, dnsmessage.Question{}, action{
+			kind:    actionReply,
+			payload: staticHostReply(hdr, q),
 		}
 	}
 

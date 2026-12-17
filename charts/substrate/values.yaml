@@ -208,6 +208,41 @@ atenetRouter:
     labels: {}
 
 atenetEgress:
+  # POC: the egress gateway keeps a catalog of models and MCP servers in
+  # PostgreSQL, serves it to sandboxes at http://llm.internal and
+  # http://mcp.internal/<entry>/mcp, and takes changes on its config API
+  # (Service port config-api, 15000).
+  catalog:
+    enabled: false
+    # Secret key with the PostgreSQL connection string for the gateway's login.
+    connectionStringSecretRef:
+      name: agentgateway-postgres
+      key: connectionString
+    maxConnections: 4
+    # Project a database login certificate for this user, when the connection
+    # string uses one.
+    clientCertificate:
+      enabled: false
+      username: agentgateway_user
+    # Optional Secret with provider and MCP server credentials. Each key
+    # becomes an environment variable in the gateway, for "$NAME" in a stored
+    # model's apiKey, and a file under /run/catalog-secrets, for {file: ...}
+    # in a stored MCP target. Keys must be valid environment variable names.
+    credentialsSecret: ""
+    # Names the gateway serves the catalog under. They are in no DNS zone, so
+    # the sandbox DNS relay answers for them when a sandbox's egress policy
+    # allows the name. Keep them in step with the hostnames of the
+    # llm-internal and mcp-internal routes in templates/atenet-egress.yaml.
+    staticHosts:
+    - llm.internal
+    - mcp.internal
+    # Pods allowed to call the config API. The API has no sign-in of its own,
+    # so this is the only thing protecting it.
+    apiClients:
+      namespace: kagent
+      podLabels:
+        app.kubernetes.io/name: kagent
+        app.kubernetes.io/component: controller
   # Credential providers you deploy, added after the bundled k8s.io provider
   # when credentialProvider.enabled. name is the host of the ate-secret:// URIs
   # the provider serves, and address is the host:port the gateway dials over
