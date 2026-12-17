@@ -55,7 +55,7 @@ tests:
 
 - it: mounts the ClusterTrustBundle the value names
   set:
-    atenetEgress.tokenExchangeCA.clusterTrustBundle: corp-sts-ca
+    atenetEgress.tokenExchangeCABundle.clusterTrustBundle: corp-sts-ca
   asserts:
   - documentIndex: 2
     contains:
@@ -71,7 +71,7 @@ tests:
 
 - it: leaves the system roots alone when both names are empty
   set:
-    atenetEgress.tokenExchangeCA.clusterTrustBundle: ""
+    atenetEgress.tokenExchangeCABundle.clusterTrustBundle: ""
   asserts:
   - documentIndex: 2
     notContains:
@@ -100,8 +100,8 @@ tests:
 
 - it: adds the ConfigMap key next to the ClusterTrustBundle
   set:
-    atenetEgress.tokenExchangeCA.configMap: sts-ca
-    atenetEgress.tokenExchangeCA.key: root.pem
+    atenetEgress.tokenExchangeCABundle.configMap: sts-ca
+    atenetEgress.tokenExchangeCABundle.key: root.pem
   asserts:
   - documentIndex: 2
     contains:
@@ -122,8 +122,8 @@ tests:
 
 - it: trusts the ConfigMap alone when the ClusterTrustBundle name is empty
   set:
-    atenetEgress.tokenExchangeCA.clusterTrustBundle: ""
-    atenetEgress.tokenExchangeCA.configMap: sts-ca
+    atenetEgress.tokenExchangeCABundle.clusterTrustBundle: ""
+    atenetEgress.tokenExchangeCABundle.configMap: sts-ca
   asserts:
   - documentIndex: 2
     contains:
@@ -153,8 +153,8 @@ tests:
 
 - it: fails when the ConfigMap has no key
   set:
-    atenetEgress.tokenExchangeCA.configMap: sts-ca
-    atenetEgress.tokenExchangeCA.key: ""
+    atenetEgress.tokenExchangeCABundle.configMap: sts-ca
+    atenetEgress.tokenExchangeCABundle.key: ""
   asserts:
   - failedTemplate:
-      errorMessage: atenetEgress.tokenExchangeCA.key is required
+      errorMessage: atenetEgress.tokenExchangeCABundle.key is required

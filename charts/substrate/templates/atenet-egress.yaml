@@ -200,10 +200,10 @@ spec:
         # Mints dynamicCa leaves on P-384.
         - name: ECC_CURVE
           value: P384
-        {{- if or .Values.atenetEgress.tokenExchangeCA.clusterTrustBundle .Values.atenetEgress.tokenExchangeCA.configMap }}
+        {{- if or .Values.atenetEgress.tokenExchangeCABundle.clusterTrustBundle .Values.atenetEgress.tokenExchangeCABundle.configMap }}
         # rustls-native-certs reads the system roots from these two paths, once at
         # startup. Token exchange endpoints verify against the system roots, so the
-        # directory adds the tokenExchangeCA certificates below to them. Setting
+        # directory adds the tokenExchangeCABundle certificates below to them. Setting
         # the directory alone would drop the image's roots.
         - name: SSL_CERT_FILE
           value: /etc/ssl/certs/ca-certificates.crt
@@ -244,7 +244,7 @@ spec:
         - name: actor-id-ca-certs
           mountPath: /run/actor-id-ca-certs
           readOnly: true
-        {{- if or .Values.atenetEgress.tokenExchangeCA.clusterTrustBundle .Values.atenetEgress.tokenExchangeCA.configMap }}
+        {{- if or .Values.atenetEgress.tokenExchangeCABundle.clusterTrustBundle .Values.atenetEgress.tokenExchangeCABundle.configMap }}
         - name: token-exchange-ca
           mountPath: /run/token-exchange-ca
           readOnly: true
@@ -296,7 +296,7 @@ spec:
       - name: actor-id-ca-certs
         secret:
           secretName: actor-id-ca-certs
-      {{- with .Values.atenetEgress.tokenExchangeCA }}
+      {{- with .Values.atenetEgress.tokenExchangeCABundle }}
       {{- if or .clusterTrustBundle .configMap }}
       - name: token-exchange-ca
         projected:
@@ -311,7 +311,7 @@ spec:
           - configMap:
               name: {{ .configMap | quote }}
               items:
-              - key: {{ required "atenetEgress.tokenExchangeCA.key is required" .key | quote }}
+              - key: {{ required "atenetEgress.tokenExchangeCABundle.key is required" .key | quote }}
                 path: configmap-ca.crt
           {{- end }}
       {{- end }}

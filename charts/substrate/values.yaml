@@ -237,7 +237,7 @@ atenetEgress:
   # startup, so restart atenet-egress after creating or updating either
   # source. Every agentgateway connection that uses the system roots trusts
   # these certificates. HTTPS origins do not. Empty names turn it off.
-  tokenExchangeCA:
+  tokenExchangeCABundle:
     clusterTrustBundle: atenet-token-exchange-ca
     configMap: ""
     key: ca.crt
