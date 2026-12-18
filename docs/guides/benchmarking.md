@@ -150,6 +150,7 @@ and state restoration latency when a durable directory is attached to the actor.
 #### DurDir Configuration Knobs
 
 * `--durdir-file-size-bytes`: Size in bytes of the data file (default `8388608` = 8 MiB).
+* `--durdir-churn-bytes`: Bytes overwritten each cycle after bootstrap using a rotating cursor (default `0` = rewrite the full file). Glutton still computes and returns the whole-file SHA-256 after each overwrite so subsequent reads can verify durability, so `DurDirOverwrite` latency includes reading and hashing the full file.
 * `--resume-mode`: Resume trigger mode:
   * `explicit` (default): Client invokes the `ResumeActor` RPC before sending traffic.
   * `implicit`: Client sends traffic through the router without an explicit wake RPC, testing traffic-triggered resume.
@@ -174,7 +175,7 @@ and state restoration latency when a durable directory is attached to the actor.
 * `ResumeActor`: Actor resume latency.
 * `DurDirServeAfterResume`: First read after resume (measures page faults / lazy load overhead on restored volume).
 * `DurDirServeWarm`: Subsequent read within the same active cycle (cached state baseline).
-* `DurDirOverwrite`: In-place file overwrite with checksum verification.
+* `DurDirOverwrite`: File overwrite (full truncate-write, or rotating partial write when `--durdir-churn-bytes` is set) with whole-file SHA-256 verification.
 
 ### Sweperf Benchmark
 
@@ -196,7 +197,7 @@ SWEPERF=benchmarking/workloads/manifests/sweperf
 python3 -m venv "${SWEPERF}/venv" && "${SWEPERF}/venv/bin/pip" install --require-hashes -r "${SWEPERF}/requirements.txt"
 "${SWEPERF}/venv/bin/python" "${SWEPERF}/generate_sweperf_templates.py" '*'
 "${SWEPERF}/venv/bin/python" "${SWEPERF}/generate_sweperf_templates.py" --check   # fail if generated/ is missing or stale
-hack/verify/benchmarking-python.sh   # unit tests, as CI runs them
+hack/test-benchmarking-python.sh   # unit tests, as CI runs them
 ```
 
 Deploy a task and the sweperf user class:
