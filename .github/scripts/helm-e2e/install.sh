@@ -40,7 +40,15 @@ releases:
         endpoint: http://opentelemetry-collector.otel-system.svc:4317
   atelet:
     values:
+      # hack/setup-e2e-private-registry-kind.sh creates the Secret and the
+      # ConfigMap, for TestPrivateRegistryPull.
+      imagePullSecrets:
+      - name: e2e-registry-login
       atelet:
+        pullSecretMatchImages:
+        - registry.ate-e2e-registry.svc.cluster.local
+        registryCABundle:
+          configMap: e2e-registry-ca
         extraArgs:
         - --localhost-registry-replacement=kind-registry:5000
         - --snapshot-upload-delay=2s

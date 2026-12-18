@@ -17,6 +17,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -139,6 +140,159 @@ providers: []`
 					} else if volume.HostPath == nil || volume.HostPath.Path != binding.host || mount.SubPath != "" {
 						t.Errorf("%s must mount the configured host path at the flag's path", binding.name)
 					}
+				}
+			}
+		})
+	}
+}
+
+func TestHelmPullSecretCredentialProvider(t *testing.T) {
+	const wantConfig = `apiVersion: kubelet.config.k8s.io/v1
+kind: CredentialProviderConfig
+providers:
+- name: pull-secret-credential-provider
+  apiVersion: credentialprovider.kubelet.k8s.io/v1
+  matchImages:
+  - registry.example.com
+  - '*.registry.example.com'
+  defaultCacheDuration: 5m
+  args:
+  - --docker-config=/run/pull-secrets/robot/.dockerconfigjson
+  - --docker-config=/run/pull-secrets/global-robot/.dockerconfigjson`
+	matchImages := []string{
+		"--set", "atelet.pullSecretMatchImages[0]=registry.example.com",
+		"--set", "atelet.pullSecretMatchImages[1]=*.registry.example.com",
+	}
+	pullSecrets := []string{"--set", "imagePullSecrets[0].name=robot", "--set", "global.imagePullSecrets[0].name=global-robot"}
+	for _, tc := range []struct {
+		name            string
+		args            []string
+		wantPullSecrets bool
+		wantCA          bool
+		wantError       string
+	}{
+		{name: "pull secrets", args: slices.Concat(matchImages, pullSecrets), wantPullSecrets: true},
+		{name: "registry CA bundle", args: []string{"--set", "atelet.registryCABundle.configMap=registry-ca", "--set", "atelet.registryCABundle.key=bundle.pem"}, wantCA: true},
+		{
+			name:            "both",
+			args:            slices.Concat(matchImages, pullSecrets, []string{"--set", "atelet.registryCABundle.configMap=registry-ca", "--set", "atelet.registryCABundle.key=bundle.pem"}),
+			wantPullSecrets: true,
+			wantCA:          true,
+		},
+		{name: "pull secrets missing", args: matchImages, wantError: "needs the docker-registry Secrets in imagePullSecrets"},
+		{name: "match images not a list", args: slices.Concat([]string{"--set", "atelet.pullSecretMatchImages=registry.example.com"}, pullSecrets), wantError: "must be a list"},
+		{name: "match images with a scheme", args: slices.Concat([]string{"--set", "atelet.pullSecretMatchImages[0]=https://registry.example.com"}, pullSecrets), wantError: "must not have a scheme"},
+		{
+			name:      "node provider too",
+			args:      slices.Concat(matchImages, pullSecrets, []string{"--set", "atelet.imageCredentialProviderConfig=/etc/provider.yaml", "--set", "atelet.imageCredentialProviderBinDir=/opt/providers"}),
+			wantError: "set only one of atelet.pullSecretMatchImages",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := exec.CommandContext(t.Context(), "helm", slices.Concat([]string{"template", "substrate", "../../charts/substrate",
+				"--show-only", "templates/atelet.yaml"}, tc.args)...).CombinedOutput()
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(string(out), tc.wantError) {
+					t.Fatalf("render error = %v, want %q\n%s", err, tc.wantError, out)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("render: %v\n%s", err, out)
+			}
+			var pod *corev1.PodSpec
+			var configMap *corev1.ConfigMap
+			for _, doc := range strings.Split(string(out), "\n---\n") {
+				var ds appsv1.DaemonSet
+				if err := yaml.Unmarshal([]byte(doc), &ds); err != nil {
+					t.Fatal(err)
+				}
+				if ds.Kind == "DaemonSet" {
+					pod = &ds.Spec.Template.Spec
+				}
+				var cm corev1.ConfigMap
+				if err := yaml.Unmarshal([]byte(doc), &cm); err != nil {
+					t.Fatal(err)
+				}
+				if cm.Kind == "ConfigMap" {
+					configMap = &cm
+				}
+			}
+			if pod == nil {
+				t.Fatal("expected the atelet DaemonSet")
+			}
+			atelet := pod.Containers[0]
+			volume := func(name string) *corev1.Volume {
+				i := slices.IndexFunc(pod.Volumes, func(v corev1.Volume) bool { return v.Name == name })
+				if i < 0 {
+					return nil
+				}
+				return &pod.Volumes[i]
+			}
+			mountPath := func(c corev1.Container, name string) string {
+				i := slices.IndexFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == name && m.ReadOnly == (c.Name == "atelet") })
+				if i < 0 {
+					return ""
+				}
+				return c.VolumeMounts[i].MountPath
+			}
+
+			installer := slices.IndexFunc(pod.InitContainers, func(c corev1.Container) bool { return c.Name == "pull-secret-credential-provider" })
+			if (installer >= 0) != tc.wantPullSecrets || (configMap != nil) != tc.wantPullSecrets {
+				t.Fatalf("provider installer and config presence do not match pull secrets: installer %d, config %v", installer, configMap)
+			}
+			if tc.wantPullSecrets {
+				init := pod.InitContainers[installer]
+				if init.Image != "ghcr.io/kagent-dev/substrate/pull-secret-credential-provider:0.1.0" ||
+					!slices.Equal(init.Args, []string{"install", "/run/image-credential-provider/bin"}) ||
+					mountPath(init, "image-credential-provider-bin") != "/run/image-credential-provider/bin" {
+					t.Errorf("installer does not copy the provider into the bin volume: %+v", init)
+				}
+				if got := strings.TrimRight(configMap.Data["config.yaml"], "\n"); got != wantConfig {
+					t.Errorf("provider config:\n%s\nwant:\n%s", got, wantConfig)
+				}
+				for _, arg := range []string{
+					"--image-credential-provider-config=/run/image-credential-provider/config.yaml",
+					"--image-credential-provider-bin-dir=/run/image-credential-provider/bin",
+				} {
+					if !slices.Contains(atelet.Args, arg) {
+						t.Errorf("atelet is missing %s", arg)
+					}
+				}
+				if v := volume("image-credential-provider-bin"); v == nil || v.EmptyDir == nil {
+					t.Errorf("provider bin volume must be an emptyDir, got %+v", v)
+				}
+				if mountPath(atelet, "image-credential-provider-bin") != "/run/image-credential-provider/bin" {
+					t.Error("atelet must mount the provider bin volume read-only")
+				}
+				for i, secret := range []string{"robot", "global-robot"} {
+					name := fmt.Sprintf("pull-secret-%d", i)
+					v := volume(name)
+					if v == nil || v.Secret == nil || v.Secret.SecretName != secret ||
+						!slices.Equal(v.Secret.Items, []corev1.KeyToPath{{Key: ".dockerconfigjson", Path: ".dockerconfigjson"}}) {
+						t.Errorf("volume %s must project the .dockerconfigjson of Secret %s, got %+v", name, secret, v)
+					}
+					if got := mountPath(atelet, name); got != "/run/pull-secrets/"+secret {
+						t.Errorf("Secret %s is mounted read-only at %q", secret, got)
+					}
+				}
+			}
+
+			wantEnv := corev1.EnvVar{Name: "SSL_CERT_DIR", Value: "/run/registry-ca-bundle"}
+			if slices.Contains(atelet.Env, wantEnv) != tc.wantCA {
+				t.Errorf("SSL_CERT_DIR presence does not match the CA bundle: %v", atelet.Env)
+			}
+			v := volume("registry-ca-bundle")
+			if (v != nil) != tc.wantCA {
+				t.Fatalf("CA bundle volume presence does not match the CA bundle: %+v", v)
+			}
+			if tc.wantCA {
+				if v.ConfigMap == nil || v.ConfigMap.Name != "registry-ca" ||
+					!slices.Equal(v.ConfigMap.Items, []corev1.KeyToPath{{Key: "bundle.pem", Path: "ca.crt"}}) {
+					t.Errorf("CA bundle volume must project the ConfigMap key, got %+v", v)
+				}
+				if mountPath(atelet, "registry-ca-bundle") != "/run/registry-ca-bundle" {
+					t.Error("atelet must mount the CA bundle read-only at SSL_CERT_DIR")
 				}
 			}
 		})
@@ -286,6 +440,9 @@ func TestHelmAteletChartMatchesSubstrateChart(t *testing.T) {
 				"--set", "otel.endpoint=http://collector:4317",
 				"--set", "atelet.nodeSelector.pool=agents",
 				"--set", "image.tag=test",
+				"--set", "imagePullSecrets[0].name=registry-login",
+				"--set", "atelet.pullSecretMatchImages[0]=registry.example.com",
+				"--set", "atelet.registryCABundle.configMap=registry-ca",
 			},
 			substrate: append([]string{"--set-json", `objectStorePlugin.extraEnv=[
 				{"name": "AWS_REGION", "value": "us-east-1"},

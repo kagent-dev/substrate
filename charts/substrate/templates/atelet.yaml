@@ -22,6 +22,27 @@ limitations under the License.
 {{- if ne (empty $credentialProviderConfig) (empty .Values.atelet.imageCredentialProviderBinDir) }}
 {{- fail "atelet.imageCredentialProviderConfig (or atelet.imageCredentialProviderConfigYAML) and atelet.imageCredentialProviderBinDir must be set together" }}
 {{- end }}
+{{- $credentialProviderConfigYAML := .Values.atelet.imageCredentialProviderConfigYAML }}
+{{- $pullSecrets := list }}
+{{- if .Values.atelet.pullSecretMatchImages }}
+{{- if not (kindIs "slice" .Values.atelet.pullSecretMatchImages) }}
+{{- fail "atelet.pullSecretMatchImages must be a list" }}
+{{- end }}
+{{- range .Values.atelet.pullSecretMatchImages }}
+{{- if contains "://" . }}
+{{- fail (printf "atelet.pullSecretMatchImages entry %q must not have a scheme" .) }}
+{{- end }}
+{{- end }}
+{{- if $credentialProviderConfig }}
+{{- fail "set only one of atelet.pullSecretMatchImages and atelet.imageCredentialProviderConfig (or atelet.imageCredentialProviderConfigYAML): atelet reads one credential provider config" }}
+{{- end }}
+{{- $pullSecrets = concat (.Values.imagePullSecrets | default list) (((.Values.global).imagePullSecrets) | default list) | uniq }}
+{{- if not $pullSecrets }}
+{{- fail "atelet.pullSecretMatchImages needs the docker-registry Secrets in imagePullSecrets" }}
+{{- end }}
+{{- $credentialProviderConfigYAML = include "substrate.ateletPullSecretProviderConfig" (list $pullSecrets .) }}
+{{- $credentialProviderConfig = $credentialProviderConfigYAML }}
+{{- end }}
 
 # atelet
 apiVersion: v1
@@ -32,7 +53,7 @@ metadata:
   {{- with include "substrate.serviceAccountMetadata" (list "atelet" dict .) }}
   {{- . | trim | nindent 2 }}
   {{- end }}
-{{- if .Values.atelet.imageCredentialProviderConfigYAML }}
+{{- if $credentialProviderConfigYAML }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -41,7 +62,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
 data:
   config.yaml: |
-    {{- .Values.atelet.imageCredentialProviderConfigYAML | nindent 4 }}
+    {{- $credentialProviderConfigYAML | nindent 4 }}
 {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -161,6 +182,22 @@ spec:
         effect: NoSchedule
       {{- with include "substrate.imagePullSecrets" . }}{{- . | nindent 6 }}{{- end }}
       initContainers:
+{{- if $pullSecrets }}
+      # Copies the provider into the volume atelet runs it from.
+      - name: pull-secret-credential-provider
+        image: {{ include "substrate.componentImage" (list "pull-secret-credential-provider" .) }}
+        args:
+        - install
+        - /run/image-credential-provider/bin
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+        - name: image-credential-provider-bin
+          mountPath: /run/image-credential-provider/bin
+{{- end }}
       - name: objectstore-plugin
         image: {{ include "substrate.componentImage" (list "objectstore-plugin" .) }}
         restartPolicy: Always
@@ -261,6 +298,11 @@ spec:
 {{- with include "substrate.otel.env" . }}
 {{- . | trim | nindent 8 }}
 {{- end }}
+{{- if .Values.atelet.registryCABundle.configMap }}
+        # Added to the roots of the image, which Go reads from its default file.
+        - name: SSL_CERT_DIR
+          value: /run/registry-ca-bundle
+{{- end }}
 {{- with .Values.atelet.extraEnv }}
 {{ toYaml . | indent 8 }}
 {{- end }}
@@ -313,9 +355,19 @@ spec:
           readOnly: true
         - name: image-credential-provider-config
           mountPath: /run/image-credential-provider/config.yaml
-{{- if .Values.atelet.imageCredentialProviderConfigYAML }}
+{{- if $credentialProviderConfigYAML }}
           subPath: config.yaml
 {{- end }}
+          readOnly: true
+{{- end }}
+{{- range $i, $secret := $pullSecrets }}
+        - name: pull-secret-{{ $i }}
+          mountPath: /run/pull-secrets/{{ $secret.name }}
+          readOnly: true
+{{- end }}
+{{- if .Values.atelet.registryCABundle.configMap }}
+        - name: registry-ca-bundle
+          mountPath: /run/registry-ca-bundle
           readOnly: true
 {{- end }}
         - name: kube-api-access
@@ -349,11 +401,15 @@ spec:
           type: Directory
 {{- if $credentialProviderConfig }}
       - name: image-credential-provider-bin
+{{- if $pullSecrets }}
+        emptyDir: {}
+{{- else }}
         hostPath:
           path: {{ .Values.atelet.imageCredentialProviderBinDir | quote }}
           type: Directory
+{{- end }}
       - name: image-credential-provider-config
-{{- if .Values.atelet.imageCredentialProviderConfigYAML }}
+{{- if $credentialProviderConfigYAML }}
         configMap:
           name: {{ include "substrate.fullname" (list "atelet-image-credential-provider" .) }}
 {{- else }}
@@ -361,6 +417,22 @@ spec:
           path: {{ .Values.atelet.imageCredentialProviderConfig | quote }}
           type: File
 {{- end }}
+{{- end }}
+{{- range $i, $secret := $pullSecrets }}
+      - name: pull-secret-{{ $i }}
+        secret:
+          secretName: {{ $secret.name }}
+          items:
+          - key: .dockerconfigjson
+            path: .dockerconfigjson
+{{- end }}
+{{- with .Values.atelet.registryCABundle.configMap }}
+      - name: registry-ca-bundle
+        configMap:
+          name: {{ . }}
+          items:
+          - key: {{ $.Values.atelet.registryCABundle.key }}
+            path: ca.crt
 {{- end }}
       - name: podidentity
         projected:

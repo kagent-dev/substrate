@@ -23,6 +23,7 @@
 //	testserver websocket --listen=:8080  a websocket server that responds to PINGs
 //	testserver kill --cmdline-contains=X  SIGKILL matching processes, from a worker's PID namespace
 //	testserver procstatus [--name=X]  report PID 1's and named processes' /proc status
+//	testserver registry --login-file=F  an in-memory OCI registry behind a Harbor-style token login
 //
 // Each pod runs exactly one subcommand, so the wire behavior of any given pod is
 // unchanged from when these were separate binaries -- the grpc pod still speaks
@@ -47,7 +48,7 @@ func main() {
 		Use:   "testserver",
 		Short: "Multi-mode helper server for the egress e2e suites.",
 	}
-	root.AddCommand(newGRPCCmd(), newHTTPCmd(), newEgressProbeCmd(), newKillCmd(), newProcStatusCmd(), newWebsocketCmd())
+	root.AddCommand(newGRPCCmd(), newHTTPCmd(), newEgressProbeCmd(), newKillCmd(), newProcStatusCmd(), newRegistryCmd(), newWebsocketCmd())
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

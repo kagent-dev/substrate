@@ -19,6 +19,8 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -31,13 +33,27 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 )
 
-// An allowlist entry that is not a component publishes nothing and hides that
-// the component it meant was renamed or removed.
+// An allowlist entry that is neither a component nor an image a chart
+// references publishes nothing and hides that the package it meant was
+// renamed or removed.
 func TestReleasedAreComponents(t *testing.T) {
+	templates, err := filepath.Glob("../../../../charts/*/templates/*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var charts strings.Builder
+	for _, path := range templates {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		charts.Write(data)
+	}
 	seen := make(map[string]bool, len(released))
 	for _, pkg := range released {
-		if !slices.Contains(Components, pkg) {
-			t.Errorf("released names %s, which is not in Components", pkg)
+		chartImage := `componentImage" (list "` + ImageName(pkg) + `"`
+		if !slices.Contains(Components, pkg) && !strings.Contains(charts.String(), chartImage) {
+			t.Errorf("released names %s, which is not in Components or referenced by a chart", pkg)
 		}
 		if seen[pkg] {
 			t.Errorf("released lists %s twice", pkg)

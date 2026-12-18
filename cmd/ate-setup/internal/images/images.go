@@ -60,9 +60,10 @@ var Components = []string{
 	"demos/sandbox",
 }
 
-// released is the allowlist of Components a release publishes. A component is
-// published only after it is added here, so one added to Components stays out
-// of releases until it is added here in review. A pre-built install still
+// released is the allowlist of components a release publishes: Components,
+// and images only the charts reference. A component is published only after
+// it is added here, so one added to Components stays out of releases until
+// it is added here in review. A pre-built install still
 // looks an unlisted image up in its registry; if the lookup fails, the error
 // says releases do not publish it.
 var released = []string{
@@ -76,6 +77,7 @@ var released = []string{
 	"cmd/credential-provider/kubernetes-secrets",
 	"cmd/objectstore-plugin",
 	"cmd/podcertcontroller",
+	"cmd/pull-secret-credential-provider",
 }
 
 // ReleaseComponents returns the Components a release publishes.

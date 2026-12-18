@@ -378,3 +378,25 @@ credentialProviders:
 {{- end }}
 {{- end }}
 {{- end -}}
+
+{{/*
+The CredentialProviderConfig atelet reads when atelet.pullSecretMatchImages is
+set: pull-secret-credential-provider serves the logins in the given
+imagePullSecrets, which atelet.yaml mounts under /run/pull-secrets.
+*/}}
+{{- define "substrate.ateletPullSecretProviderConfig" -}}
+{{- $pullSecrets := index . 0 -}}
+{{- $ctx := index . 1 -}}
+apiVersion: kubelet.config.k8s.io/v1
+kind: CredentialProviderConfig
+providers:
+- name: pull-secret-credential-provider
+  apiVersion: credentialprovider.kubelet.k8s.io/v1
+  matchImages:
+  {{- toYaml $ctx.Values.atelet.pullSecretMatchImages | nindent 2 }}
+  defaultCacheDuration: 5m
+  args:
+  {{- range $pullSecrets }}
+  - --docker-config=/run/pull-secrets/{{ .name }}/.dockerconfigjson
+  {{- end }}
+{{- end -}}

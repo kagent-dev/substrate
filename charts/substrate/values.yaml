@@ -96,6 +96,24 @@ atelet:
   # either one still needs the bin directory.
   imageCredentialProviderConfigYAML: ""
   imageCredentialProviderBinDir: ""
+  # Registries whose actor images atelet pulls with the logins in the
+  # docker-registry Secrets of imagePullSecrets, as kubelet credential provider
+  # matchImages entries like registry.example.com or *.example.com. atelet
+  # pulls actor images itself, so without this its pod's imagePullSecrets do
+  # not reach those pulls. Every ActorTemplate can use these logins. A
+  # registry in several Secrets gets the login of the first. atelet rereads
+  # the Secrets when its cached login expires, after 5 minutes. Set this or
+  # the imageCredentialProvider* settings, not both.
+  pullSecretMatchImages: []
+  # PEM CA certificates atelet trusts for image registries, in addition to the
+  # roots of its image, from a ConfigMap key in the release namespace. The pod
+  # does not start while the ConfigMap or key is missing. atelet reads the
+  # certificates at startup, so restart atelet after updating the ConfigMap.
+  # Every atelet connection that uses the system roots trusts them. An empty
+  # name turns it off.
+  registryCABundle:
+    configMap: ""
+    key: ca.crt
   storageBackend: s3
   # Restricts atelet to matching nodes. Every node that runs WorkerPool pods
   # needs an atelet, so cover each pool's nodeSelector here.
