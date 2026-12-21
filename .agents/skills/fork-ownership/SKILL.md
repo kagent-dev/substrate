@@ -1,6 +1,6 @@
 ---
 name: fork-ownership
-description: Mark kagent-dev/substrate fork changes to files shared with agent-substrate/substrate. Use when editing an upstream file in this fork, resolving upstream sync conflicts, or reviewing where fork-only code belongs.
+description: Mark kagent-dev/substrate fork changes to files shared with agent-substrate/substrate and test them in kagente2e. Use when editing an upstream file in this fork, resolving upstream sync conflicts, testing fork-only behavior, or reviewing where fork-only code belongs.
 ---
 
 # Mark Fork Changes
@@ -53,6 +53,37 @@ no comment syntax. Merged PostgreSQL migrations are locked by
 `hack/verify/postgresql-migrations.sh`, so they cannot hold markers.
 Manifests that `hack/render-manifests.sh` renders from the fork's charts are
 generated: change the chart instead.
+
+## Testing fork behavior
+
+The markers show which lines are the fork's, not that those lines still work.
+Each block that changes behavior needs a test in `kagente2e/`. That module sits
+outside the shared tree, so a sync cannot drop or rewrite it the way it can a
+`_test.go` file next to the block. Tests beside the code are fine as well, but
+they don't count toward this requirement.
+
+- **Choose the tier.** Put a block in an importable package (`internal/`,
+  `pkg/`) under a `kagente2e/contract` test, which needs no cluster. Put a
+  block in a `main` package, in flag or startup wiring, or in manifests and
+  charts under a `kagente2e` E2E suite that runs in `helm-e2e`.
+- **Name the block.** Write the scenario as Given / When / Then in the test's
+  doc comment and say which file's Kagent block it covers. A failure after a
+  sync should point at the block to re-apply.
+- **Prove the test fails without the block.** Revert the block to upstream's
+  behavior, or change the one line that carries the fork's behavior (for
+  example `P384` to `P256`). Run the test and confirm it fails. Then restore
+  the file with `git checkout -- <path>`. A test that still passes with the
+  block reverted is checking something else. Record each revert and the
+  failing test in the PR body. Don't commit a revert.
+- **Map it.** Add a row to the scenario table in `kagente2e/README.md`. If no
+  test can isolate a block, for example because an E2E test can't tell its
+  behavior apart from upstream's, list it under Gaps with the reason. An
+  undocumented gap reads as covered.
+
+During a sync, run `go -C kagente2e test ./contract/...` after the merge and
+before committing. `helm-e2e` runs the E2E suites on the sync PR. A failure in
+either means a block survived the merge but stopped working: fix the block,
+not the test.
 
 ## Checking
 
