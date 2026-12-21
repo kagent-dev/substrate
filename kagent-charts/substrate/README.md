@@ -124,6 +124,7 @@ See `values.yaml` for the full set; the important keys:
 | `credentialProvider.namespacePolicies` | `[]` | Default-deny atespace-to-namespace grants; the chart includes get-only Secret RBAC for the provider |
 | `ateApi.actorJWTIssuer` | `https://<idp-service>.<namespace>.svc` | Issuer placed in actor JWTs; set a stable URL reachable by relying parties |
 | `objectStorePlugin.extraEnv` | `[]` | Object storage credentials/settings shared by both object-store plugins |
+| `objectStorePlugin.extraVolumes` / `objectStorePlugin.extraVolumeMounts` | `[]` | Volumes added to the `ate-api-server` and `atelet` pods, and mounts added to both object-store plugin containers. See [Private CA for object storage](#private-ca-for-object-storage) |
 | `objectStorePlugin.control.resources` / `objectStorePlugin.node.resources` | see `values.yaml` | Resources for the API and node object-store sidecars |
 | `ateApi.logLevel` | `info` | API server log level in its mounted config; one of `debug`, `info`, `warn`, or `error` |
 | `ateApi.authorization.bootstrapOwners` | `[]` | Global owners; empty defaults to the release's shared `ate-client` ServiceAccount |
@@ -138,6 +139,35 @@ See `values.yaml` for the full set; the important keys:
 | `otel.metrics.endpoint` | `""` | OTLP endpoint for metrics, overriding `otel.endpoint` |
 | `otel.logs.enabled` | `true` | Enable OTLP actor events from ateapi and the ateworkers, plus the router access log. Actor events go to stdout when OTLP logs are disabled |
 | `otel.logs.endpoint` | `""` | OTLP endpoint for logs, overriding `otel.endpoint` |
+
+## Private CA for object storage
+
+When a private CA signs the certificate of the object storage endpoint, mount the
+CA into both object-store plugins and point `SSL_CERT_DIR` at it:
+
+```yaml
+objectStorePlugin:
+  extraEnv:
+  - name: SSL_CERT_DIR
+    value: /run/objectstore-ca
+  extraVolumes:
+  - name: objectstore-ca
+    configMap:
+      name: private-ca
+      items:
+      - key: ca.crt
+        path: ca.crt
+  extraVolumeMounts:
+  - name: objectstore-ca
+    mountPath: /run/objectstore-ca
+    readOnly: true
+```
+
+The ConfigMap is in the release namespace and holds PEM certificates. The plugins
+trust them in addition to the CAs of their image. With the key listed under
+`items`, a missing ConfigMap or key keeps the `ate-api-server` and `atelet` pods
+from starting. The plugins read the certificates once, so restart `ate-api-server`
+and `atelet` after updating the ConfigMap.
 
 ## Router timeouts
 

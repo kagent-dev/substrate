@@ -119,6 +119,12 @@ objectStorePlugin:
   # for actor-scoped snapshot transfers. Unused by S3/RustFS.
   transferServiceAccount: ""
   extraEnv: []
+  # Volumes added to the pods of both plugins, ate-api-server and atelet. To
+  # trust a private CA for object storage, see "Private CA for object storage" in
+  # the README.
+  extraVolumes: []
+  # Mounts added to both plugin containers.
+  extraVolumeMounts: []
   control:
     resources: {}
   node:

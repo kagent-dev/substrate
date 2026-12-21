@@ -77,6 +77,11 @@ atelet:
 # Object storage credentials/settings for the node object-store plugin.
 objectStorePlugin:
   extraEnv: []
+  # Volumes added to the atelet pod. To trust a private CA for object storage, see
+  # "Private CA for object storage" in the substrate chart's README.
+  extraVolumes: []
+  # Mounts added to the plugin container.
+  extraVolumeMounts: []
   node:
     resources:
       requests:
