@@ -93,19 +93,19 @@ forwarded unchanged. No ext_proc injector is needed.
 ## Tests
 
 The Helm PR workflow installs the provider and MITM gateway from the start and
-runs `internal/e2e/suites/credentials` alongside the standard suites with real actors,
+runs `kagente2e/credentials` alongside the standard suites with real actors,
 Secrets, chart-managed RBAC, AGW, and the deployed provider. It checks
 the exact injected token, unauthenticated and missing-placeholder controls, namespace-policy
-denial and cache isolation between atespaces. The local origin serves HTTP;
-the suite uses the installed gateway configuration without modifying ConfigMaps.
+denial, label-selector admission and denial, and cache isolation between
+atespaces. The local origin serves HTTP; the suite uses the installed gateway
+configuration without modifying ConfigMaps.
 
-Include `-f internal/e2e/suites/credentials/values.yaml` in the initial Helm
-installation to grant the test atespace access. After deploying the standard
-MITM egress fixtures, run the suites together:
+Include `-f kagente2e/credentials/values.yaml` in the initial Helm
+installation to grant the test atespaces access. After deploying the standard
+MITM egress fixtures, run the suite:
 
 ```sh
-E2E_ATENET_DATAPLANE=agentgateway E2E_CREDENTIAL_PROVIDER=1 \
-  hack/run-e2e-kind.sh -v -args --no-color
+E2E_ATENET_DATAPLANE=agentgateway kagente2e/run-e2e.sh ./credentials -v -args --no-color
 ```
 
 The credential suite tests HTTP injection. The existing MITM suite checks HTTPS

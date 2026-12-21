@@ -1,0 +1,130 @@
+<!--
+Copyright 2026 The Agent Substrate Authors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
+# kagente2e
+
+Regression tests for the code inside the fork's `--- Start Kagent ---` /
+`--- End Kagent ---` blocks. They show that what those blocks do still works
+after an upstream sync.
+
+`internal/forkmarkers` checks that the blocks survived a sync. It doesn't check
+whether they still work. Upstream tests can't check that either, because the
+blocks change upstream behavior. Fork tests kept beside the code can be lost or
+rewritten when a merge conflict is resolved.
+
+This module lives outside the fork's shared tree. It is a separate Go module
+(`go.ate.dev/substrate/kagente2e`) that imports substrate through
+`replace => ../`. Upstream doesn't have this directory, so a sync can't change
+it. When a sync breaks a block's behavior, these tests fail, and the test's
+doc comment names the block.
+
+## Layout
+
+| Package | Needs a cluster | What it covers |
+|---|---|---|
+| `contract` | no | `internal/` packages called in process: localca, localjwtauthority, credbundle, podidentity |
+| `identity` | yes | installed CA pools, the actor JWT pool and IdP JWKS, worker pod certificates, injected actor JWTs, podidentity leaves |
+| `workers` | yes | a suspended or deleted actor frees its worker |
+| `credentials` | yes | the Kubernetes credential provider's namespace and label authorization |
+| `install` | yes | `kubectl ate status`, `kubectl ate admin` defaults, ateapi's workflow deadline |
+| `insecure` | yes, its own install | the actor lifecycle with ateapi and atelet talking without TLS |
+
+## Scenarios
+
+Each scenario is written in Given/When/Then form in its test's doc comment.
+
+| Scenario | Kagent block | Test |
+|---|---|---|
+| CA root key is P-384 and survives a marshal round trip | `internal/localca/localca.go` | `contract/TestLocalCAP384` |
+| JWT pool signs ES384 and publishes a P-384 JWK | `internal/localjwtauthority/*.go` | `contract/TestLocalJWTAuthorityES384` |
+| SEC 1 and PKCS#8 EC keys load from a credential bundle | `internal/credbundle` | `contract/TestCredBundleECKeys` |
+| Pod identity requests use a P-384 key | `internal/podidentity/podidentity.go` | `contract/TestPodIdentityP384` |
+| Every installed CA pool is P-384 | `internal/localca`, `pkg/kagent/install` | `identity/TestCAPoolsP384` |
+| The IdP publishes the active ES384 key | `internal/localjwtauthority` | `identity/TestActorJWTIssuerES384` |
+| Worker pods request `ECDSAP384` pod certificates | `cmd/atecontroller/.../workerpool_apply.go` | `identity/TestWorkerIdentity` |
+| An injected actor JWT is ES384 and verifies against the IdP | `internal/localjwtauthority` | `identity/TestWorkerIdentity` |
+| A podidentity leaf is P-384 | `internal/podidentity/podidentity.go` | `identity/TestRouterClientCertificateP384` |
+| Suspending an actor frees its worker | `UpdateActorAndRelease` in `controlapi/workflow_suspend.go`, `controlapi/worker.go`, `store/atepg/worker_assignment.go` | `workers/TestWorkerRelease` |
+| Deleting a running actor frees its worker | `UpdateActorAndRelease` in `controlapi/workflow_delete.go` | `workers/TestWorkerRelease` |
+| Namespace grant and default deny | `cmd/credential-provider/kubernetes-secrets/*.go` | `credentials/TestKubernetesCredentialInjection` |
+| A label selector admits a labeled Secret and refuses an unlabeled one | `cmd/credential-provider/kubernetes-secrets/kubeprovider.go` | `credentials/TestKubernetesCredentialInjection` |
+| `kubectl ate status` reports a healthy install | `pkg/kagent/install` | `install/TestKubectlAteStatus` |
+| `kubectl ate admin` defaults to P-384 and ES384 | `cmd/kubectl-ate/internal/cmd/admin.go` | `install/TestAdminPoolDefaults` |
+| ateapi's actor workflow deadline defaults to 5m | `cmd/ateapi/main.go`, `server/server.go`, `controlapi/service.go` | `install/TestActorWorkflowDeadlineDefault` |
+| Resume, suspend and resume work without TLS | `cmd/ateapi/main.go`, `controlapi/dialer.go`, `cmd/atelet/main.go` | `insecure/TestInsecureAteletLifecycle` |
+
+## Gaps
+
+These Kagent blocks have no test here:
+
+- **The worker cache `Observe` call in `workflow_suspend.go`.** The cache also
+  watches the store, so without the call the worker is still freed, only a
+  little later. `workers` checks that the worker is freed within 30 seconds.
+  It doesn't measure how much sooner the call frees it.
+- **`UpdateActorAndRelease` on revert, crash, and worker deletion**
+  (`workflow_revert.go`, `crash.go`, `workflow_worker_delete.go`). Those
+  paths share the release store call that `workers` exercises through suspend
+  and delete. The upstream controlapi and storecontract tests cover them.
+- **The workflow deadline being enforced** (`acquireActorLease` in
+  `controlapi/workflow.go`). `install` checks the configured value. Causing a
+  workflow to time out in a cluster would need a hung atelet.
+- **kubectl-ate's single error print (`root.go`) and `-` for stdin
+  (`validation.go`).** CI passes the install config on stdin with `-c -`,
+  so stdin is used but no test checks it.
+- **ate-setup steps.** CI installs with `kubectl ate`, not ate-setup.
+- **The Envoy TLS maximum in `cmd/atenet/internal/router/xds.go`.** CI runs
+  the agentgateway dataplane.
+- **The egress broker's key in `internal/atunnel/egress/credential.go`.**
+- **Policy-file validation and strict URI parsing in the credential
+  provider.** That package is `main`, so these tests can't import it. A
+  malformed URI is refused with or without the Kagent block, so an E2E test
+  can't tell them apart.
+- **Changes to the ateapi store, storecontract, and functionaltest harness
+  signatures.** The upstream tests that run in the fork cover these.
+
+## Running
+
+The contract tests run anywhere:
+
+```sh
+go -C kagente2e test ./contract/...
+```
+
+The E2E suites need a kind cluster set up as the `helm-e2e` workflow sets it
+up. That means `.github/scripts/helm-e2e/install.sh`, which applies
+`credentials/values.yaml`, and the agentgateway dataplane:
+
+```sh
+E2E_ATENET_DATAPLANE=agentgateway kagente2e/run-e2e.sh -v -args --no-color
+kagente2e/run-e2e.sh ./workers -v -run TestWorkerRelease
+```
+
+`insecure` needs its own install. `kagent-insecure-e2e.yaml` runs it every
+night, and on PRs that touch the insecure code paths:
+
+```sh
+INSECURE=1 .github/scripts/helm-e2e/install.sh
+E2E_ATELET_INSECURE=1 kagente2e/run-e2e.sh ./insecure -v
+```
+
+## CI
+
+- `helm-e2e` / `kagent-contract` checks that `go.mod` is tidy, then runs vet
+  and the contract tests.
+- `helm-e2e` / `e2e-test (gvisor|microvm)` runs the E2E suites after the
+  upstream suites and before the egress credential suite. That suite resets
+  the provider policy that `credentials` relies on.
+- `kagent-insecure-e2e` runs the insecure lane.

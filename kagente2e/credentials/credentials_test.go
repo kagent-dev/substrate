@@ -21,7 +21,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"testing"
 	"time"
 
@@ -34,23 +33,68 @@ import (
 	"go.ate.dev/substrate/internal/resources"
 )
 
-// TestKubernetesCredentialInjection uses the Helm values in values.yaml, real
-// actors, and a local HTTP origin with the installed gateway configuration and RBAC.
+// labelKey is the selector label values.yaml grants the labeled atespace.
+const labelKey = "kagent.dev/e2e-credential"
+
+// TestKubernetesCredentialInjection covers the Kagent namespace and label
+// authorization in cmd/credential-provider/kubernetes-secrets. It needs the
+// Helm values in values.yaml, and runs real actors against a local HTTP origin
+// through the installed gateway. The origin answers /credential with 204 only
+// when the bearer token matches the Secret, and 401 otherwise.
+//
+//	Scenario: no credential rule
+//	  Given an actor whose egress rule injects nothing
+//	  When it calls the origin with a placeholder Authorization header
+//	  Then the origin answers 401
+//
+//	Scenario: injection needs a placeholder
+//	  Given an actor whose rule injects a granted Secret
+//	  When it calls the origin without an Authorization header
+//	  Then the origin answers 401
+//
+//	Scenario: granted namespace
+//	  Given an atespace granted its own namespace
+//	  When its actor calls the origin with a placeholder
+//	  Then the gateway injects the Secret and the origin answers 204
+//
+//	Scenario: atespace without a grant
+//	  Given an atespace with no policy and the same URI already fetched
+//	  When its actor calls the origin with a placeholder
+//	  Then the gateway refuses with 403
+//
+//	Scenario: namespace outside the grant
+//	  Given a granted atespace and a Secret in another namespace
+//	  When its actor references that Secret
+//	  Then the gateway refuses with 403
+//
+//	Scenario: label selector admits a labeled Secret
+//	  Given an atespace whose grant has secretSelector {kagent.dev/e2e-credential: allowed}
+//	  When its actor references a Secret with that label
+//	  Then the origin answers 204
+//
+//	Scenario: label selector refuses an unlabeled Secret
+//	  Given the same grant and a Secret holding the same token without the label
+//	  When its actor references that Secret
+//	  Then the gateway refuses with 403
 func TestKubernetesCredentialInjection(t *testing.T) {
-	if os.Getenv("E2E_CREDENTIAL_PROVIDER") == "" {
-		t.Skip("requires credential E2E namespace grants and E2E_CREDENTIAL_PROVIDER=1")
-	}
 	ctx := t.Context()
 	clients := e2e.GetClients()
 	namespace, template := e2e.DeployProbe(t, "credentials")
 	deniedAtespace, deniedTemplate := e2e.DeployProbe(t, "credentials-denied")
+	labeledAtespace, labeledTemplate := e2e.DeployProbe(t, "credentials-labeled")
 	otherNamespace := e2e.CreateNamespace(t).Name
 
-	for _, secret := range []struct{ namespace, name string }{
-		{namespace, "allowed"}, {otherNamespace, "allowed"},
+	for _, secret := range []struct {
+		namespace, name string
+		labels          map[string]string
+	}{
+		{namespace, "allowed", nil},
+		{otherNamespace, "allowed", nil},
+		{labeledAtespace, "labeled", map[string]string{labelKey: "allowed"}},
+		{labeledAtespace, "unlabeled", nil},
 	} {
 		_, err := clients.K8s.CoreV1().Secrets(secret.namespace).Create(ctx, &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: secret.name},
+			ObjectMeta: metav1.ObjectMeta{Name: secret.name, Labels: secret.labels},
 			Data:       map[string][]byte{"token": []byte("e2e-credential-token")},
 		}, metav1.CreateOptions{})
 		require.NoError(t, err)
@@ -81,15 +125,20 @@ func TestKubernetesCredentialInjection(t *testing.T) {
 		{"allowed", namespace, "allowed", "placeholder", "204"},
 		{"atespace-denied", namespace, "allowed", "placeholder", "403"},
 		{"namespace-denied", otherNamespace, "allowed", "placeholder", "403"},
+		{"selector-labeled", labeledAtespace, "labeled", "placeholder", "204"},
+		{"selector-unlabeled", labeledAtespace, "unlabeled", "placeholder", "403"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			atespace, actorTemplate := namespace, template
 			actorName := tc.name
-			if tc.name == "atespace-denied" {
+			switch tc.name {
+			case "atespace-denied":
 				// Use the already-fetched URI from an ungranted atespace so an
 				// incorrectly shared gateway cache cannot bypass authorization.
 				atespace, actorTemplate = deniedAtespace, deniedTemplate
 				actorName = "allowed"
+			case "selector-labeled", "selector-unlabeled":
+				atespace, actorTemplate = labeledAtespace, labeledTemplate
 			}
 			actor := &ateapi.ObjectRef{Atespace: atespace, Name: actorName}
 			_, _ = clients.SubstrateAPI.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: actor})

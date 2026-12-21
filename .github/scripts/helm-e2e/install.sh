@@ -23,6 +23,17 @@ cd "${ROOT}"
 
 go build -o bin/kubectl-ate ./cmd/kubectl-ate
 
+# INSECURE=1 makes ateapi dial atelet, and atelet serve, without TLS, for the
+# kagente2e/insecure lane.
+atelet_insecure_arg=""
+ateapi_insecure_values=""
+if [[ "${INSECURE:-}" == "1" ]]; then
+  atelet_insecure_arg="        - --grpc-insecure"
+  ateapi_insecure_values="      ateApi:
+        extraArgs:
+        - --atelet-insecure"
+fi
+
 # valuesFiles resolve against the current directory for a config on stdin.
 bin/kubectl-ate install --chart-dir ./charts -c - <<EOF
 timeout: 10m
@@ -45,9 +56,10 @@ releases:
         - --localhost-registry-replacement=kind-registry:5000
         - --snapshot-upload-delay=2s
         - --snapshot-detach-delay=30s
+${atelet_insecure_arg}
   substrate:
     valuesFiles:
-    - internal/e2e/suites/credentials/values.yaml
+    - kagente2e/credentials/values.yaml
     - internal/e2e/suites/parking/values.yaml
     values:
       atenetRouter:
@@ -57,6 +69,7 @@ releases:
         # Networking tests assert the debug-level CONNECT tunnel log.
         agentgateway:
           logLevel: debug
+${ateapi_insecure_values}
 EOF
 
 bin/kubectl-ate status
