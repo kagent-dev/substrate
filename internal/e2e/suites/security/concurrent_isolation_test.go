@@ -420,11 +420,8 @@ func isBlockedWorkerDial(got fetchResponse) bool {
 	if got.Error != "" {
 		return strings.Contains(got.Error, "context deadline exceeded") || strings.Contains(got.Error, "Client.Timeout")
 	}
-	if (got.Status == "502" || got.Status == "503" || got.Status == "504") &&
-		(strings.Contains(got.Body, "connection timeout") ||
-			strings.Contains(got.Body, "connection timed out") ||
-			strings.Contains(got.Body, "upstream connect error")) {
-		return true
-	}
-	return false
+	// --- Start Kagent ---
+	// AgentGateway may report the dropped dial as a 504 "request timeout".
+	return e2e.IsBlockedUpstreamDial(got.Status, got.Body)
+	// --- End Kagent ---
 }
