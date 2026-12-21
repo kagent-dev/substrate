@@ -184,6 +184,10 @@ ateController:
   serviceAccount:
     annotations: {}
     labels: {}
+  # Arguments appended verbatim to every worker container, after the ones the
+  # controller sets, so a repeated flag overrides the controller's value. A
+  # flag the worker image does not know stops the worker from starting.
+  workerExtraArgs: []
 
 atenetRouter:
   requestParking:

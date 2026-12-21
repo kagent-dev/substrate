@@ -1371,19 +1371,18 @@ func TestWorkerPodTemplateGolden(t *testing.T) {
 	}
 }
 
-func TestBuildDeploymentApplyConfigPassesDNSStaticHosts(t *testing.T) {
-	build := func(hosts ...string) []string {
-		return buildDeploymentApplyConfig(testWorkerPoolApplyConfig(nil), workerOTelSettings{}, WorkerPprofSettings{}, installdefaults.SystemNamespace, installdefaults.AteletServiceAccount, installdefaults.RouterServiceAccount, egresspolicy.DNSEgressPolicyEnforceInAtunnel, nil, hosts...).
+func TestBuildDeploymentApplyConfigAppendsWorkerExtraArgs(t *testing.T) {
+	build := func(extraArgs ...string) []string {
+		return buildDeploymentApplyConfig(testWorkerPoolApplyConfig(nil), workerOTelSettings{}, WorkerPprofSettings{}, installdefaults.SystemNamespace, installdefaults.AteletServiceAccount, installdefaults.RouterServiceAccount, egresspolicy.DNSEgressPolicyEnforceInAtunnel, nil, extraArgs...).
 			Spec.Template.Spec.Containers[0].Args
 	}
 
-	if args := build("llm.internal", "mcp.internal"); !slices.Contains(args, "--dns-static-hosts=llm.internal,mcp.internal") {
-		t.Errorf("args = %v, want --dns-static-hosts=llm.internal,mcp.internal", args)
-	}
-	// A worker image that predates the flag exits on it, so none is passed.
-	for _, arg := range build() {
-		if strings.HasPrefix(arg, "--dns-static-hosts") {
-			t.Errorf("args hold %q with no static hosts configured", arg)
-		}
+	base := build()
+	extra := []string{"--dns-static-hosts=llm.internal,mcp.internal", "--preview=a"}
+	got := build(extra...)
+	// Appended last and unchanged, so a repeated flag such as --preview
+	// overrides the controller's own value.
+	if want := append(slices.Clone(base), extra...); !slices.Equal(got, want) {
+		t.Errorf("args = %v, want %v", got, want)
 	}
 }

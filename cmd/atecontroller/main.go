@@ -99,7 +99,7 @@ var (
 
 	workerSyncConcurrency = pflag.Int("worker-sync-concurrency", 2, "Number of concurrent worker goroutines reconciling worker pods into the Worker registry. Defaults to 2.")
 
-	dnsStaticHosts  = pflag.StringSlice("dns-static-hosts", nil, "Names the worker DNS relay answers itself with a dummy address, propagated to worker pods. For hosts the egress gateway serves and no resolver knows.")
+	workerExtraArgs = pflag.StringArray("worker-extra-arg", nil, "An argument appended verbatim to every worker container's arguments. Repeat it for more than one; values are not split on commas.")
 	dnsEgressPolicy = pflag.String("dns-egress-policy", "", "DNS egress policy enforcement mode propagated to worker pods (must be "+egresspolicy.DNSEgressPolicyEnforceInAtunnel+").")
 
 	workerPprof = pflag.Bool("worker-pprof", false,
@@ -286,7 +286,7 @@ func main() {
 		AteletServiceAccount: *ateletServiceAccount,
 		RouterServiceAccount: *routerServiceAccount,
 		DNSEgressPolicy:      *dnsEgressPolicy,
-		DNSStaticHosts:       *dnsStaticHosts,
+		WorkerExtraArgs:      *workerExtraArgs,
 		PreviewGates:         previewGates.Enabled(),
 		Recorder:             mgr.GetEventRecorder("workerpool-controller"),
 		APIReader:            mgr.GetAPIReader(),

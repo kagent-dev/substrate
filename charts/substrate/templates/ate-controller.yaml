@@ -115,7 +115,10 @@ spec:
         {{- if and .Values.atenetEgress.catalog.enabled .Values.atenetEgress.catalog.staticHosts }}
         # POC: names the egress gateway serves itself. No resolver knows them,
         # so the sandbox DNS relay answers for them.
-        - "--dns-static-hosts={{ join "," .Values.atenetEgress.catalog.staticHosts }}"
+        - "--worker-extra-arg=--dns-static-hosts={{ join "," .Values.atenetEgress.catalog.staticHosts }}"
+        {{- end }}
+        {{- range .Values.ateController.workerExtraArgs }}
+        - {{ printf "--worker-extra-arg=%s" . | quote }}
         {{- end }}
         env:
         - name: POD_NAMESPACE

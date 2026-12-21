@@ -118,7 +118,7 @@ const (
 // Deployment managed by a WorkerPool. Only fields owned by this controller
 // are declared here. otel and pprof are propagated to the worker container
 // (see workerContainerEnv).
-func buildDeploymentApplyConfig(wp *atev1.WorkerPool, otel workerOTelSettings, pprof WorkerPprofSettings, systemNamespace, ateletServiceAccount, routerServiceAccount, dnsEgressPolicy string, previewGates []string, dnsStaticHosts ...string) *appsv1ac.DeploymentApplyConfiguration {
+func buildDeploymentApplyConfig(wp *atev1.WorkerPool, otel workerOTelSettings, pprof WorkerPprofSettings, systemNamespace, ateletServiceAccount, routerServiceAccount, dnsEgressPolicy string, previewGates []string, extraArgs ...string) *appsv1ac.DeploymentApplyConfiguration {
 	labels := map[string]string{}
 	annotations := map[string]string{}
 	if wp.Spec.Template != nil {
@@ -162,15 +162,13 @@ func buildDeploymentApplyConfig(wp *atev1.WorkerPool, otel workerOTelSettings, p
 		"--atunnel-egress-trust-bundle="+atunnelEgressTrustMountPath+"/trust-bundle.pem",
 		"--dns-egress-policy="+dnsEgressPolicy,
 	)
-	// Omitted when empty, so that a pinned older worker image, which exits on a
-	// flag it does not know, keeps starting.
-	if len(dnsStaticHosts) > 0 {
-		args = append(args, "--dns-static-hosts="+strings.Join(dnsStaticHosts, ","))
-	}
-
 	// worker gets preview features when the controller has them. Sort the
 	// gates so the arg is stable and avoids needless rollouts.
 	args = append(args, "--preview="+strings.Join(slices.Sorted(slices.Values(previewGates)), ","))
+	// Installer-supplied worker flags go last, so a repeated flag overrides the
+	// controller's value. The controller does not check them: a flag the worker
+	// image does not know stops it from starting.
+	args = append(args, extraArgs...)
 
 	containerAC := corev1ac.Container().
 		WithName("worker").
