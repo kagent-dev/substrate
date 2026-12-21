@@ -183,6 +183,12 @@ func indexRun(haystack, needle []string) int {
 // was stripped. A deletion of repeated lines can slide; any equivalent
 // position counts.
 func coveredByBlock(base []string, h hunk, blockAt []int) bool {
+	return coveringBlock(base, h, blockAt) >= 0
+}
+
+// coveringBlock returns the index of the first block that the deletion h
+// could stand in place of, or -1.
+func coveringBlock(base []string, h hunk, blockAt []int) int {
 	lo, hi := h.B1, h.B1
 	for a1, a2 := h.A1, h.A2; a1 > 0 && base[a1-1] == base[a2-1]; a1, a2 = a1-1, a2-1 {
 		lo--
@@ -190,12 +196,12 @@ func coveredByBlock(base []string, h hunk, blockAt []int) bool {
 	for a1, a2 := h.A1, h.A2; a2 < len(base) && base[a1] == base[a2]; a1, a2 = a1+1, a2+1 {
 		hi++
 	}
-	for _, at := range blockAt {
+	for i, at := range blockAt {
 		if at >= lo && at <= hi {
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }
 
 // EmptyBlocks reports owner's blocks that hold no lines. A block that only

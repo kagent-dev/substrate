@@ -28,7 +28,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -68,6 +67,10 @@ func readPin(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return parsePin(data)
+}
+
+func parsePin(data []byte) (string, error) {
 	var pin string
 	for _, l := range strings.Split(string(data), "\n") {
 		l = strings.TrimSpace(l)
@@ -94,11 +97,18 @@ func (r *Repo) Verify() ([]Finding, error) {
 	ref := r.Pin[:12]
 	var findings []Finding
 
-	if _, err := r.git("merge-base", "--is-ancestor", r.Pin, "HEAD"); err != nil {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) {
+	merged, err := r.isAncestor(r.Pin, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	// During a sync, before it is committed, the pin names the commit being
+	// merged.
+	if merging, err := r.git("rev-parse", "-q", "--verify", "MERGE_HEAD"); err == nil && !merged {
+		if merged, err = r.isAncestor(r.Pin, merging); err != nil {
 			return nil, err
 		}
+	}
+	if !merged {
 		findings = append(findings, Finding{
 			Path: PinPath, Kind: KindManifest,
 			Message: fmt.Sprintf("upstream commit %s is not an ancestor of HEAD. Set it to the %s commit this branch last merged", ref, m.Upstream),
@@ -248,12 +258,7 @@ func (r *Repo) Verify() ([]Finding, error) {
 		findings = append(findings, syntax(c.path, c.head)...)
 	}
 
-	sort.SliceStable(findings, func(i, j int) bool {
-		if findings[i].Path != findings[j].Path {
-			return findings[i].Path < findings[j].Path
-		}
-		return findings[i].Line < findings[j].Line
-	})
+	sortFindings(findings)
 	return findings, nil
 }
 
