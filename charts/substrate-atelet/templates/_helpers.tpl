@@ -131,7 +131,45 @@ imagePullSecrets:
       name: {{ . }}
       key: AWS_SECRET_ACCESS_KEY
 {{- end }}
+{{- with include "substrate.objectStoreCABundle.env" . }}
+{{ . }}
+{{- end }}
 {{- with .Values.objectStorePlugin.extraEnv }}
 {{ toYaml . }}
 {{- end }}
 {{- end }}
+
+{{/*
+The objectStorePlugin.caBundle env var, volume mount and pod volume for the
+object-store plugin. Each renders nothing while no ConfigMap is set. Copied from
+the substrate chart.
+Go adds the certificates in SSL_CERT_DIR to the roots it reads from the image's
+default file.
+*/}}
+{{- define "substrate.objectStoreCABundle.env" -}}
+{{- if .Values.objectStorePlugin.caBundle.configMap -}}
+- name: SSL_CERT_DIR
+  value: /run/objectstore-ca-bundle
+{{- end -}}
+{{- end -}}
+
+{{- define "substrate.objectStoreCABundle.volumeMount" -}}
+{{- if .Values.objectStorePlugin.caBundle.configMap -}}
+- name: objectstore-ca-bundle
+  mountPath: /run/objectstore-ca-bundle
+  readOnly: true
+{{- end -}}
+{{- end -}}
+
+{{- define "substrate.objectStoreCABundle.volume" -}}
+{{- with .Values.objectStorePlugin.caBundle -}}
+{{- if .configMap -}}
+- name: objectstore-ca-bundle
+  configMap:
+    name: {{ .configMap | quote }}
+    items:
+    - key: {{ required "objectStorePlugin.caBundle.key is required" .key | quote }}
+      path: ca.crt
+{{- end -}}
+{{- end -}}
+{{- end -}}

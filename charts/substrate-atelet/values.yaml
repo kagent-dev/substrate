@@ -77,6 +77,18 @@ atelet:
 # Object storage credentials/settings for the node object-store plugin.
 objectStorePlugin:
   extraEnv: []
+  # PEM CA certificates the plugin trusts for object storage, in addition to
+  # the roots of its image, from a ConfigMap key in the release namespace. Set
+  # it for an endpoint whose certificate a private CA signs. The pod does not
+  # start while the ConfigMap or key is missing. A key with no valid PEM
+  # certificate is ignored, and snapshot transfers then fail with
+  # "x509: certificate signed by unknown authority". The plugin reads the
+  # certificates at startup, so restart atelet after updating the ConfigMap.
+  # Every plugin connection that uses the system roots trusts these
+  # certificates. An empty name turns it off.
+  caBundle:
+    configMap: ""
+    key: ca.crt
   node:
     resources:
       requests:
