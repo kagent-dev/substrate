@@ -23,7 +23,9 @@ import (
 	"sort"
 	"sync"
 
+	// --- Start Kagent ---
 	"go.ate.dev/substrate/internal/resources"
+	// --- End Kagent ---
 	"k8s.io/apimachinery/pkg/api/validate/content"
 
 	"sigs.k8s.io/yaml"
@@ -114,7 +116,9 @@ func readNamespacePolicy(path string) (*NamespaceAuthorizer, error) {
 		return nil, fmt.Errorf("reading namespace policy file %q: %w", path, err)
 	}
 	var file namespacePolicyFile
+	// --- Start Kagent ---
 	// Reject unknown fields so a misspelled selector cannot broaden a grant.
+	// --- End Kagent ---
 	if err := yaml.UnmarshalStrict(data, &file); err != nil {
 		return nil, fmt.Errorf("parsing namespace policy file %q: %w", path, err)
 	}
@@ -126,8 +130,10 @@ func readNamespacePolicy(path string) (*NamespaceAuthorizer, error) {
 func newNamespaceAuthorizer(file namespacePolicyFile) (*NamespaceAuthorizer, error) {
 	allowed := make(map[string]map[string][]grant)
 	for i, p := range file.Policies {
+		// --- Start Kagent ---
 		if !resources.IsValidResourceName(p.Atespace) {
 			return nil, fmt.Errorf("namespace policy %d: valid atespace is required", i)
+			// --- End Kagent ---
 		}
 		// A malformed label can never match, so it would narrow the grant to
 		// nothing and look like the policy was simply ignored. Fail loading
@@ -153,9 +159,11 @@ func newNamespaceAuthorizer(file namespacePolicyFile) (*NamespaceAuthorizer, err
 			g.labels[k] = v
 		}
 		for _, ns := range p.AllowedNamespaces {
+			// --- Start Kagent ---
 			if len(content.IsDNS1123Label(ns)) != 0 {
 				return nil, fmt.Errorf("namespace policy %d: invalid namespace %q", i, ns)
 			}
+			// --- End Kagent ---
 			set[ns] = append(set[ns], g)
 		}
 	}
@@ -265,9 +273,11 @@ func (a *NamespaceAuthorizer) GrantDetails() map[string][]NamespaceGrant {
 // deny: an atespace absent from the mapping, or a namespace not in its list, is
 // refused.
 func (a *NamespaceAuthorizer) Allowed(atespace, namespace string) bool {
+	// --- Start Kagent ---
 	if a == nil {
 		return false
 	}
+	// --- End Kagent ---
 	allowed, _ := a.policy()
 	set, ok := allowed[atespace]
 	if !ok {

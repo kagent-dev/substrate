@@ -15,7 +15,9 @@
 # limitations under the License.
 
 # Fails if the tag VERSION has a published (non-draft) release in
+# --- Start Kagent ---
 # GITHUB_REPOSITORY. Publishing a release's artifacts again replaces the digests
+# --- End Kagent ---
 # that operators install by tag, so it is refused once the release is
 # published, whether or not the run asked to overwrite.
 #
@@ -26,7 +28,9 @@
 # release. Any other failure stops the script. A release the API returns is
 # treated as published unless it says it is a draft.
 #
+# --- Start Kagent ---
 # Used by the image and chart publishers in .github/workflows/release.yaml.
+# --- End Kagent ---
 
 set -o errexit -o nounset -o pipefail
 
@@ -35,7 +39,9 @@ trap 'rm -f "${errfile}"' EXIT
 
 if draft="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${VERSION}" --jq .draft 2>"${errfile}")"; then
   if [[ "${draft}" != true ]]; then
+    # --- Start Kagent ---
     echo "::error::${VERSION} has a published release; its artifacts are not published again"
+    # --- End Kagent ---
     exit 1
   fi
 elif ! grep -q 'HTTP 404' "${errfile}"; then

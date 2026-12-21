@@ -85,7 +85,9 @@ func Generate(dir string, opts Options) error {
 	notBefore := time.Now().Add(-time.Minute)
 	notAfter := notBefore.Add(opts.Validity)
 
+	// --- Start Kagent ---
 	caKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	// --- End Kagent ---
 	if err != nil {
 		return err
 	}
@@ -138,7 +140,9 @@ func Generate(dir string, opts Options) error {
 		{GatewayBundle, "egress-gateway", []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, opts.GatewayHosts, "", nil},
 	}
 	for _, l := range leaves {
+		// --- Start Kagent ---
 		key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+		// --- End Kagent ---
 		if err != nil {
 			return err
 		}

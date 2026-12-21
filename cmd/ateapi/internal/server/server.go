@@ -89,8 +89,10 @@ type Config struct {
 	ActorIDCAs          localca.Pool
 
 	DefaultEgressGatewayAddress string
+	// --- Start Kagent ---
 	// ActorWorkflowDeadline bounds each Resume/Suspend workflow end-to-end.
-	ActorWorkflowDeadline     time.Duration
+	ActorWorkflowDeadline time.Duration
+	// --- End Kagent ---
 	TemplateResyncInterval    time.Duration
 	TemplateReconcilerWorkers int
 	IncludeErrorDebugInfo     bool
@@ -157,7 +159,9 @@ func New(ctx, startupCtx context.Context, cfg Config) (*Server, error) {
 		ateletDialer,
 		instruments,
 		cfg.DefaultEgressGatewayAddress,
+		// --- Start Kagent ---
 		cfg.ActorWorkflowDeadline,
+		// --- End Kagent ---
 		make(map[string]volume.VolumePluginControlPlane),
 		cfg.ObjectStorePlugin,
 		cfg.ActorJWTIssuer,

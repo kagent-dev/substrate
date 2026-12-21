@@ -259,7 +259,9 @@ func (w *ActorWorkflow) ensureWorkerReleased(ctx context.Context, actorRef resou
 	// The uid is the deleted Actor's. A delete that lost its lease can re-read
 	// an Actor recreated under the same name, and must not release it.
 	precondition := store.Precondition{UID: actor.GetMetadata().GetUid(), Version: latestActor.GetMetadata().GetVersion()}
+	// --- Start Kagent ---
 	updatedActor, _, err := w.store.UpdateActorAndRelease(ctx, actorRef, precondition, func(dbActor *ateapi.Actor) error {
+		// --- End Kagent ---
 		clearLocalSnapshots(dbActor.Status)
 		dbActor.Status.AssignedNode = ""
 		dbActor.Status.WorkerAssignment = nil

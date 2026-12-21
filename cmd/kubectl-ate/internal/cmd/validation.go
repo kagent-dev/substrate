@@ -98,7 +98,9 @@ func checkSwallowedFlags(cmd *cobra.Command) error {
 			return
 		}
 		val := f.Value.String()
+		// --- Start Kagent ---
 		if val == "-" && (f.Name == "filename" || f.Name == "token-file" || f.Name == "config") {
+			// --- End Kagent ---
 			return
 		}
 		if strings.HasPrefix(val, "-") {
