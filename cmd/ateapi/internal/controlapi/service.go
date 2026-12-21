@@ -18,7 +18,9 @@ import (
 	"context"
 	"maps"
 	"sync"
+	// --- Start Kagent ---
 	"time"
+	// --- End Kagent ---
 
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/api/objectstore/v1"
@@ -76,7 +78,9 @@ type VolumePluginRegistry interface {
 // nil; ate-api always builds one.
 //
 // actorJWTIssuer is copied verbatim into the iss claim of every actor JWT.
+// --- Start Kagent ---
 // actorWorkflowDeadline bounds each Resume/Suspend workflow end-to-end.
+// --- End Kagent ---
 //
 // snapshotLocation is ate-api-server's cluster-wide --snapshot-location; see
 // resolveSnapshotLocation.
@@ -88,7 +92,9 @@ func NewRPCService(
 	dialer *AteletDialer,
 	instruments *Instruments,
 	egressGatewayAddress string,
+	// --- Start Kagent ---
 	actorWorkflowDeadline time.Duration,
+	// --- End Kagent ---
 	volumePlugins map[string]volume.VolumePluginControlPlane,
 	objectStorePlugin objectstore.ControlProviderClient,
 	actorJWTIssuer string,
@@ -112,7 +118,9 @@ func NewRPCService(
 		gates:               gates,
 		actorIDCAPool:       actorIDCAPool,
 	}
+	// --- Start Kagent ---
 	s.actorWorkflow = NewActorWorkflow(impl, workerCache, dialer, instruments, egressGatewayAddress, s, actorWorkflowDeadline, objectStorePlugin, gates)
+	// --- End Kagent ---
 	s.actorWorkflow.clusterSnapshotLocation = snapshotLocation
 	s.workerWorkflow = NewWorkerWorkflow(impl, dialer, gates)
 	return s, impl

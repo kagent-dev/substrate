@@ -235,8 +235,10 @@ jobs:
   # create-kind-cluster.sh mounts it and the micro-VM (kata + cloud-hypervisor)
   # sandbox class works alongside gVisor.
   #
+  # --- Start Kagent ---
   # Each matrix entry is an independent job on a fresh cluster with
   # agentgateway, so the steps below run for every sandbox class, IP family and
+  # --- End Kagent ---
   # preview mode. The e2e-test job below reports the required checks.
   e2e:
     needs: changes
@@ -249,10 +251,16 @@ jobs:
     # Cluster bring-up, image builds and one lane; generous, but far short of
     # the six-hour platform default a hung lane would otherwise consume.
     timeout-minutes: 120
+    # --- Start Kagent ---
+    # Kagent drops upstream's continue-on-error for agentgateway lanes:
+    # agentgateway is the only dataplane here, so its lanes must pass.
+    # --- End Kagent ---
     strategy:
       fail-fast: false
       matrix:
+        # --- Start Kagent ---
         dataplane: ['agentgateway']
+        # --- End Kagent ---
         # "off" enables no unrelated preview features; "on" enables all of them.
         preview: ['off', 'on']
         sandbox: [gvisor, microvm]
@@ -304,11 +312,13 @@ jobs:
       DOCKERHUB_MIRROR: https://mirror.gcr.io
       # Cache the envoy-dataplane Rust build. Only main writes it, so PRs
       # share one copy instead of each storing their own.
+      # --- Start Kagent ---
       DOCKER_BUILD_FLAGS: >-
         --cache-from type=gha,scope=envoy-dataplane
         ${{ github.ref == 'refs/heads/main' && matrix.preview == 'off'
           && matrix.sandbox == 'gvisor' && matrix.ip_family == 'ipv4'
           && '--cache-to type=gha,mode=max,scope=envoy-dataplane,ignore-error=true' || '' }}
+      # --- End Kagent ---
     steps:
     - name: Checkout
       uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -378,15 +388,19 @@ jobs:
       # gateway. ATE_PREVIEW above selects the preview features.
       env:
         ATE_ATENET_DATAPLANE: ${{ matrix.dataplane }}
+      # --- Start Kagent ---
       run: go run ./cmd/ate-setup --kind deploy ate-system --rollout-timeout=300s
+      # --- End Kagent ---
     - name: Stage gVisor assets for IPv6-only CI
       if: ${{ matrix.ip_family == 'ipv6' && matrix.sandbox == 'gvisor' }}
       run: .github/scripts/stage-gvisor-assets-kind.sh
     - name: Save microVM assets
+      # --- Start Kagent ---
       if: >-
         ${{ github.ref == 'refs/heads/main' && steps.microvm-assets.outputs.cache-hit != 'true'
           && matrix.preview == 'off' && matrix.sandbox == 'microvm'
           && matrix.ip_family == 'ipv4' }}
+      # --- End Kagent ---
       uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: bin/microvm-assets
@@ -432,7 +446,9 @@ jobs:
     - name: Save Go build cache
       # Main only, so PRs restore the latest main build rather than each
       # storing its own copy.
+      # --- Start Kagent ---
       if: ${{ !cancelled() && github.ref == 'refs/heads/main' && matrix.preview == 'off' && matrix.sandbox == 'gvisor' && matrix.ip_family == 'ipv4' }}
+      # --- End Kagent ---
       uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: |

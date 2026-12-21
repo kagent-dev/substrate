@@ -222,7 +222,9 @@ func TestResumeActor_NonResumableUnderLeaseShortCircuits(t *testing.T) {
 					})
 				},
 			}
+			// --- Start Kagent ---
 			w := &ActorWorkflow{gates: testGates, store: st, workflowDeadline: time.Minute}
+			// --- End Kagent ---
 
 			got, resumed, err := w.ResumeActor(ctx, actorRef, store.Precondition{})
 			stErr, ok := apierror.FromError(err)
@@ -282,7 +284,9 @@ func TestResumeActor_TransitionalStatesAcquireLease(t *testing.T) {
 			defer lease.Close()
 
 			st := &leaseCountingStore{Interface: persistence}
+			// --- Start Kagent ---
 			w := &ActorWorkflow{gates: testGates, store: st, workflowDeadline: time.Minute}
+			// --- End Kagent ---
 
 			got, resumed, err := w.ResumeActor(ctx, actorRef, store.Precondition{})
 			if code := apierror.Code(err); code != codes.Aborted {
@@ -1562,7 +1566,9 @@ func newWireCaptureWorkflow(t *testing.T, persistence store.Interface) (*ActorWo
 	t.Helper()
 
 	fake := &capturingAtelet{}
+	// --- Start Kagent ---
 	return &ActorWorkflow{gates: testGates, store: persistence, dialer: newNodeAteletDialer(t, fake), workflowDeadline: time.Minute}, fake
+	// --- End Kagent ---
 }
 
 // newNodeAteletDialer resolves node-1's atelet to an in-process fake. The

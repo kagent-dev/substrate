@@ -16,8 +16,10 @@
 // Envoy → ext_proc → ateapi → worker path: a deliberately 1-worker pool is
 // oversubscribed, so a request for an actor that is not running parks until
 // the worker frees (ParkThenServed) or the park budget elapses
+// --- Start Kagent ---
 // (BudgetExhaustion). It requires a 5s parking budget. Flag-dependent behavior
 // (lot-full shed, parking disabled,
+// --- End Kagent ---
 // custom budgets) is covered by unit tests instead, because the shared router
 // cannot be reconfigured per test.
 package parking
@@ -39,7 +41,9 @@ import (
 // k8s namespace holding its pool.
 var parkingAtespace = e2e.FixtureName("ate-e2e") + "-parking"
 
+// --- Start Kagent ---
 // The park budget the deployed test router runs with. The
+// --- End Kagent ---
 // timing assertions below are windows around it, wide enough for scheduling
 // jitter but narrow enough to prove parking happened and that the router —
 // not an Envoy timeout — produced the verdict.

@@ -71,6 +71,7 @@ func TestPublishReleaseImagesNeedsARegistry(t *testing.T) {
 	}
 }
 
+// --- Start Kagent ---
 func TestPublishReleaseImagesNeedsSourceURL(t *testing.T) {
 	t.Setenv("VERSION", "v1.2.3")
 	e := &Env{Cfg: &config.Config{Root: t.TempDir(), KODockerRepo: "example.com/substrate"}}
@@ -111,6 +112,7 @@ func TestPublishReleaseImagesLabelsTheSource(t *testing.T) {
 	}
 }
 
+// --- End Kagent ---
 // Rerunning a release must not replace images that are already published, so
 // a complete set is left alone. The Root has no ko tool, so reaching the build
 // would fail this test.
@@ -139,7 +141,9 @@ func TestPublishReleaseImagesSkipsACompleteRelease(t *testing.T) {
 		KODockerRepo:       repo,
 		KODefaultPlatforms: "linux/amd64,linux/arm64",
 	}}
+	// --- Start Kagent ---
 	if err := e.PublishReleaseImages(t.Context(), io.Discard, PublishReleaseOptions{SourceURL: "https://github.com/kagent-dev/substrate"}); err != nil {
+		// --- End Kagent ---
 		t.Errorf("PublishReleaseImages() error = %v, want nil with every image published", err)
 	}
 }
@@ -239,7 +243,9 @@ func TestPublishReleaseImagesRequiresBuildx(t *testing.T) {
 		Root:         t.TempDir(),
 		KODockerRepo: "example.invalid/substrate",
 	}}
+	// --- Start Kagent ---
 	err := e.PublishReleaseImages(t.Context(), io.Discard, PublishReleaseOptions{Overwrite: true, SourceURL: "https://example.invalid/substrate"})
+	// --- End Kagent ---
 	if err == nil || !strings.Contains(err.Error(), "docker buildx plugin") {
 		t.Fatalf("PublishReleaseImages() error = %v, want missing docker buildx plugin", err)
 	}

@@ -61,6 +61,7 @@ func TestActorDirectAccess(t *testing.T) {
 	})
 	t.Run("duplicate actor header rejected", func(t *testing.T) {
 		actorRef := resources.ActorRef{Atespace: networkingAtespace, Name: actorName}
+		// --- Start Kagent ---
 		for _, secondActor := range []string{actorRef.String(), "untrusted/actor"} {
 			t.Run(secondActor, func(t *testing.T) {
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, router.BaseURL()+"/readyz", nil)
@@ -79,6 +80,7 @@ func TestActorDirectAccess(t *testing.T) {
 					t.Fatalf("duplicate actor header returned %d, want 404; body: %s", resp.StatusCode, body)
 				}
 			})
+			// --- End Kagent ---
 		}
 	})
 }

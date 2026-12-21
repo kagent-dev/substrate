@@ -88,7 +88,9 @@ func NewBrokerCertificateSource(cfg BrokerConfig) (*BrokerCertificateSource, err
 	if err != nil {
 		return nil, fmt.Errorf("egress: %w", err)
 	}
+	// --- Start Kagent ---
 	privateKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	// --- End Kagent ---
 	if err != nil {
 		return nil, fmt.Errorf("egress: generate actor private key: %w", err)
 	}

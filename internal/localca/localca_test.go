@@ -17,9 +17,11 @@ package localca
 import (
 	"bytes"
 	"crypto"
+	// --- Start Kagent ---
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	// --- End Kagent ---
 	"crypto/x509"
 	"encoding/pem"
 	"os"
@@ -77,6 +79,7 @@ func TestGenerateED25519CA(t *testing.T) {
 	roots.AddCert(cert)
 	if _, err := cert.Verify(x509.VerifyOptions{Roots: roots}); err != nil {
 		t.Errorf("self-signed verification failed: %v", err)
+		// --- Start Kagent ---
 	}
 }
 
@@ -106,6 +109,7 @@ func TestGenerateECDSACA(t *testing.T) {
 				t.Errorf("self-signed verification failed: %v", err)
 			}
 		})
+		// --- End Kagent ---
 	}
 }
 

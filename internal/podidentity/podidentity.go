@@ -51,7 +51,9 @@ const SignerName = "podidentity.podcert.ate.dev/identity"
 // signer takes the identity from the request. requester names the node and
 // prefixes the request's name, so the request shows who made it.
 func RequestCertificate(ctx context.Context, clientset kubernetes.Interface, requester, namespace, serviceAccount string, timeout time.Duration) (tls.Certificate, error) {
+	// --- Start Kagent ---
 	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	// --- End Kagent ---
 	if err != nil {
 		return tls.Certificate{}, fmt.Errorf("generating key: %w", err)
 	}

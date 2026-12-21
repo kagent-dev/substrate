@@ -72,10 +72,12 @@ func executeRoot(root *cobra.Command) error {
 			executedCmd = root
 		}
 		errOut := executedCmd.ErrOrStderr()
+		// --- Start Kagent ---
 		var rerr reportedError
 		if errors.As(err, &rerr) {
 			return err
 		}
+		// --- End Kagent ---
 		fmt.Fprintf(errOut, "Error: %v\n", err)
 		printDebugInfo(errOut, err)
 		var uerr *usageError
@@ -87,11 +89,13 @@ func executeRoot(root *cobra.Command) error {
 	return nil
 }
 
+// --- Start Kagent ---
 // reportedError is an error the command already showed the user.
 type reportedError struct{ error }
 
 func (e reportedError) Unwrap() error { return e.error }
 
+// --- End Kagent ---
 func printDebugInfo(w io.Writer, err error) {
 	st, ok := status.FromError(err)
 	if !ok {

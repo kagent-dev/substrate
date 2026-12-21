@@ -69,7 +69,9 @@ def test_traffic_template_shape():
     assert template["tls_context"] == {
         "sni": "atenet-router.ate-system.svc",
         "common_tls_context": {
+            # --- Start Kagent ---
             "tls_params": {"tls_maximum_protocol_version": "TLSv1_3"},
+            # --- End Kagent ---
             "tls_certificates": [
                 {
                     "certificate_chain": {

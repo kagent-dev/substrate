@@ -474,10 +474,12 @@ func validateResolved(cfg *Config, r *Resolved) error {
 	}
 
 	switch cfg.ActorJWTAlgorithm {
+	// --- Start Kagent ---
 	case "ES384", "ES256", "RS256":
 	default:
 		alg, _ := r.Value("actorJWT.algorithm")
 		return &InvalidError{Value: alg, Want: "ES384, ES256 or RS256"}
+		// --- End Kagent ---
 	}
 	if err := actoridjwt.ValidateIssuer(cfg.ActorJWTIssuer); err != nil {
 		issuer, _ := r.Value("actorJWT.issuer")
