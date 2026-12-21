@@ -15,6 +15,7 @@
 // Command forkmarkers checks and maintains the fork's ownership markers.
 //
 //	forkmarkers check            report fork changes outside marker blocks
+//	forkmarkers sync [-base REV] check an upstream sync against the fork before it
 //	forkmarkers wrap [path...]   wrap unmarked fork changes in marker blocks
 //
 // Run it from anywhere inside the repository.
@@ -56,6 +57,11 @@ func (e exitError) Error() string { return fmt.Sprintf("exit status %d", int(e))
 
 const usage = `usage:
   forkmarkers check            report fork changes outside marker blocks
+  forkmarkers sync [-base REV] check an upstream sync: everything check does,
+                               plus that every fork block survived and the
+                               checker did not change since the fork commit
+                               REV shares with HEAD (default: HEAD during a
+                               merge)
   forkmarkers wrap [-gap N] [path...]
                                wrap unmarked fork changes in marker blocks
                                (all changed shared files when no path is given)
@@ -77,6 +83,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	switch args[0] {
 	case "check":
 		return check(repo, stdout)
+	case "sync":
+		return syncCheck(repo, args[1:], stdout, stderr)
 	case "wrap":
 		return wrap(repo, args[1:], stdout, stderr)
 	default:
@@ -99,6 +107,57 @@ func check(repo *forkmarkers.Repo, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "ok: fork changes against upstream %s are all marked\n", repo.Pin[:12])
 	return nil
+}
+
+func syncCheck(repo *forkmarkers.Repo, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	base := fs.String("base", "", "the fork branch the sync merges into, such as origin/main (default: HEAD during a merge)")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return exitError(2)
+	}
+	if *base == "" {
+		if !mergeInProgress(repo.Root) {
+			fmt.Fprintln(stderr, "forkmarkers sync: no merge in progress; name the fork branch with -base")
+			return exitError(2)
+		}
+		*base = "HEAD"
+	}
+	findings, err := repo.Verify()
+	if err != nil {
+		return err
+	}
+	res, err := repo.VerifySync(*base)
+	if err != nil {
+		return err
+	}
+	failures := append(findings, res.Failures...)
+	for _, f := range failures {
+		fmt.Fprintln(stdout, f)
+	}
+	if len(res.Review) > 0 {
+		if len(failures) > 0 {
+			fmt.Fprintln(stdout)
+		}
+		fmt.Fprintf(stdout, "Review (%d, not failures):\n", len(res.Review))
+		for _, f := range res.Review {
+			fmt.Fprintln(stdout, f)
+		}
+	}
+	fmt.Fprintf(stdout, "\nSync from upstream %s to %s, compared with fork commit %s and its %d %s block(s).\n",
+		res.BasePin[:12], repo.Pin[:12], res.Base[:12], res.Blocks, repo.Manifest.Owner)
+	if len(failures) > 0 {
+		fmt.Fprintf(stdout, "%d finding(s).\n", len(failures))
+		return exitError(1)
+	}
+	fmt.Fprintln(stdout, "ok")
+	return nil
+}
+
+func mergeInProgress(root string) bool {
+	cmd := exec.Command("git", "rev-parse", "-q", "--verify", "MERGE_HEAD")
+	cmd.Dir = root
+	return cmd.Run() == nil
 }
 
 func wrap(repo *forkmarkers.Repo, args []string, stdout, stderr io.Writer) error {

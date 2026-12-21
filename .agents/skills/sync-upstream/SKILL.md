@@ -71,14 +71,24 @@ branch as an implicit side effect.
    the destination's APIs while retaining intentional fork behavior. Inspect
    automatic merges where both sides changed the same component, including
    renamed or removed APIs and all fork callers.
-3. Set `hack/fork/upstream-base` to the merged upstream SHA and run
-   `go run ./internal/forkmarkers/cmd/forkmarkers check`. Each finding names a
-   fork change that conflict resolution left outside `Kagent` markers or an
-   upstream change it lost, with the fix; the `fork-ownership` skill describes
-   the convention. Resolve every finding: keep fork lines inside their blocks
-   and take upstream's version of everything else. Do not change
-   `internal/forkmarkers` or `hack/fork/ownership.yaml` to make a sync pass,
-   except to drop `backports` entries the check reports as merged.
+3. Set `hack/fork/upstream-base` to the merged upstream SHA, stage the
+   resolution and, before committing, run
+   `go run ./internal/forkmarkers/cmd/forkmarkers sync`. It runs the parity
+   check and compares every `Kagent` block with the fork tip. Each failure names
+   a fork change left outside markers, an upstream change the resolution lost
+   (including one a block now stands in place of), a block the resolution
+   dropped or trimmed, or a fork-only file it deleted, with the fix; the `fork-ownership` skill describes the convention.
+   Resolve every failure: keep fork lines inside their blocks, restore dropped
+   blocks, lines and files from the fork tip, and take upstream's version of
+   everything else. If the sync drops or trims a block on purpose, add a
+   `Drop-Fork-Block: <path>#<n>` trailer, as the finding shows, to the merge
+   commit message; use `Drop-Fork-Block: <path>` for a fork-only file. Stage
+   renamed files so the check sees the rename rather than a deletion. Read the
+   review list as well: moved, modified, absorbed and added blocks, moved
+   fork-only files, and deleted exempt fork-only files are not failures but need
+   a deliberate decision. Do not change `internal/forkmarkers` or
+   `hack/fork` other than the pin; the check fails on it, except for dropping
+   `backports` entries the check reports as merged.
 4. Check chart implications of manifest and CRD changes. The fork's chart uses
    agentgateway, while preserved upstream manifests may use Envoy. Translate
    applicable behavior without replacing the chart's dataplane. The render
@@ -188,7 +198,9 @@ remaining branch work, validation results, and blockers. If publication is not
 authorized, leave the local branch ready for review.
 
 When authorized, push the preparation branch and open the PR against the
-selected fork destination. The only destination write in this workflow is the
+selected fork destination with the `upstream-sync` label
+(`gh pr create --label upstream-sync`). The engineering dashboard finds sync
+PRs by it, and the `fork-sync` workflow checks every labeled PR. The only destination write in this workflow is the
 explicitly authorized creation of an absent release branch described above.
 For an already published preparation branch that must be
 rewritten, verify its head and use an explicit
