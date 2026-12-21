@@ -638,8 +638,10 @@ type failingCrashStore struct {
 	err error
 }
 
+// --- Start Kagent ---
 func (f failingCrashStore) UpdateActorAndRelease(context.Context, resources.ActorRef, store.Precondition, func(*ateapi.Actor) error) (*ateapi.Actor, *ateapi.Worker, error) {
 	return nil, nil, f.err
+	// --- End Kagent ---
 }
 
 // TestCrashActorAndFail verifies the error a workflow step fails with when it

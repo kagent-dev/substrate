@@ -140,7 +140,9 @@ type Config struct {
 	DefaultEgressGatewayAddress string
 
 	// ActorJWTAlgorithm is the signing algorithm of the key in a new actor JWT
+	// --- Start Kagent ---
 	// pool (ACTOR_JWT_ALGORITHM): ES384, ES256 or RS256.
+	// --- End Kagent ---
 	ActorJWTAlgorithm string
 
 	// ActorJWTIssuer is the iss claim of actor JWTs (ACTOR_JWT_ISSUER). It

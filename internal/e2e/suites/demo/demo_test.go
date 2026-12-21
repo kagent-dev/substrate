@@ -19,9 +19,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	// --- Start Kagent ---
 	"os"
 	"regexp"
 	"strconv"
+	// --- End Kagent ---
 	"strings"
 	"testing"
 	"time"
@@ -1097,7 +1099,9 @@ func validateCounterResponse(t *testing.T, resp string, stage string, wantMemory
 	if !strings.Contains(resp, memoryCounterPrefix+fmt.Sprintf("%d", wantMemory)) {
 		t.Errorf("[%s] expected memory count %d, got response: %s", stage, wantMemory, resp)
 	}
+	// --- Start Kagent ---
 	if wantFile >= 0 && !strings.Contains(resp, fileCounterPrefix+fmt.Sprintf("%d", wantFile)) {
+		// --- End Kagent ---
 		t.Errorf("[%s] expected file count %d, got response: %s", stage, wantFile, resp)
 	}
 }
@@ -1121,6 +1125,7 @@ func createActor(ctx context.Context, t *testing.T, clients *e2e.Clients, nsObj 
 		})
 	}()
 
+	// --- Start Kagent ---
 	getResp, err := clients.SubstrateAPI.GetActor(ctx, &ateapi.GetActorRequest{
 		Actor: &ateapi.ObjectRef{Atespace: demoAtespace, Name: actorName},
 	})
@@ -1129,6 +1134,7 @@ func createActor(ctx context.Context, t *testing.T, clients *e2e.Clients, nsObj 
 	}
 
 	actor := getResp
+	// --- End Kagent ---
 	if actor.GetMetadata().GetName() != actorName {
 		t.Errorf("expected actor name %s, got %s", actorName, actor.GetMetadata().GetName())
 	}
@@ -1139,7 +1145,9 @@ func createActor(ctx context.Context, t *testing.T, clients *e2e.Clients, nsObj 
 		t.Errorf("expected actor state to be SUSPENDED, got %v", actor.Status.State)
 	}
 
+	// --- Start Kagent ---
 	t.Logf("Successfully queried Substrate API. Found actor %s in namespace %s.", actorName, nsObj.Name)
+	// --- End Kagent ---
 
 	return nil
 }
@@ -1172,12 +1180,14 @@ func pauseActor(ctx context.Context, t *testing.T, clients *e2e.Clients, nsObj *
 	}
 	waitForActorState(ctx, t, clients, actorName, ateapi.ActorState_ACTOR_STATE_RUNNING)
 
+	// --- Start Kagent ---
 	resp := callActorUntilCountAtLeast(t, resources.ActorRef{Atespace: demoAtespace, Name: actorName}, 1)
 	if isMicroVMEnvironment() {
 		validateCounterResponse(t, resp, "after creation", 1, -1)
 	} else {
 		validateCounterResponse(t, resp, "after creation", 1, 1)
 	}
+	// --- End Kagent ---
 
 	// First async suspend: returns immediately with a node-local snapshot whose
 	// durable upload is still PENDING. Resuming right away restores from the
@@ -1212,12 +1222,14 @@ func pauseActor(ctx context.Context, t *testing.T, clients *e2e.Clients, nsObj *
 		waitForSnapshotUploaded(ctx, t, clients, actorName, pause1.uuid)
 	})
 
+	// --- Start Kagent ---
 	resp = callActorUntilCountAtLeast(t, resources.ActorRef{Atespace: demoAtespace, Name: actorName}, 2)
 	if isMicroVMEnvironment() {
 		validateCounterResponse(t, resp, "after first pause", 2, -1)
 	} else {
 		validateCounterResponse(t, resp, "after first pause", 2, 2)
 	}
+	// --- End Kagent ---
 
 	// Second async suspend: replaces pause1 on the same node.
 	t.Logf("Pausing Actor %q (second async suspend)...", actorName)
@@ -1244,12 +1256,14 @@ func pauseActor(ctx context.Context, t *testing.T, clients *e2e.Clients, nsObj *
 	}
 	waitForActorState(ctx, t, clients, actorName, ateapi.ActorState_ACTOR_STATE_RUNNING)
 
+	// --- Start Kagent ---
 	resp = callActorUntilCountAtLeast(t, resources.ActorRef{Atespace: demoAtespace, Name: actorName}, 3)
 	if isMicroVMEnvironment() {
 		validateCounterResponse(t, resp, "after second pause", 3, -1)
 	} else {
 		validateCounterResponse(t, resp, "after second pause", 3, 3)
 	}
+	// --- End Kagent ---
 
 	// Third async suspend: leave the actor SUSPENDED so atelet uploads the
 	// snapshot in the background and then detaches the actor from the node.
@@ -1281,12 +1295,14 @@ func pauseActor(ctx context.Context, t *testing.T, clients *e2e.Clients, nsObj *
 	}
 	waitForActorState(ctx, t, clients, actorName, ateapi.ActorState_ACTOR_STATE_RUNNING)
 
+	// --- Start Kagent ---
 	resp = callActorUntilCountAtLeast(t, resources.ActorRef{Atespace: demoAtespace, Name: actorName}, 4)
 	if isMicroVMEnvironment() {
 		validateCounterResponse(t, resp, "after third pause", 4, -1)
 	} else {
 		validateCounterResponse(t, resp, "after third pause", 4, 4)
 	}
+	// --- End Kagent ---
 
 	// Deleting the actor
 	t.Logf("Deleting Actor %q...", actorName)
@@ -1324,12 +1340,14 @@ func suspendActor(ctx context.Context, t *testing.T, clients *e2e.Clients, nsObj
 	}
 	waitForActorState(ctx, t, clients, actorName, ateapi.ActorState_ACTOR_STATE_RUNNING)
 
+	// --- Start Kagent ---
 	resp := callActorUntilCountAtLeast(t, resources.ActorRef{Atespace: demoAtespace, Name: actorName}, 1)
 	if isMicroVMEnvironment() {
 		validateCounterResponse(t, resp, "after creation", 1, -1)
 	} else {
 		validateCounterResponse(t, resp, "after creation", 1, 1)
 	}
+	// --- End Kagent ---
 
 	// Suspending the actor
 	t.Logf("Suspending Actor %q...", actorName)
@@ -1350,12 +1368,14 @@ func suspendActor(ctx context.Context, t *testing.T, clients *e2e.Clients, nsObj
 	}
 	waitForActorState(ctx, t, clients, actorName, ateapi.ActorState_ACTOR_STATE_RUNNING)
 
+	// --- Start Kagent ---
 	resp = callActorUntilCountAtLeast(t, resources.ActorRef{Atespace: demoAtespace, Name: actorName}, 2)
 	if isMicroVMEnvironment() {
 		validateCounterResponse(t, resp, "after suspend", 2, -1)
 	} else {
 		validateCounterResponse(t, resp, "after suspend", 2, 2)
 	}
+	// --- End Kagent ---
 
 	// Suspending the actor before deletion
 	t.Logf("Suspending Actor %q before deletion...", actorName)
@@ -1785,6 +1805,7 @@ func waitForActorStateWithTimeout(ctx context.Context, t *testing.T, clients *e2
 		time.Sleep(1 * time.Second)
 	}
 	t.Fatalf("timed out waiting for actor %q to reach state %v", actorName, expectedState)
+	// --- Start Kagent ---
 }
 
 var preservedCountRe = regexp.MustCompile(`preserved memory count: ([0-9]+)`)
@@ -1834,6 +1855,7 @@ func preservedCount(resp string) (int, error) {
 
 func isMicroVMEnvironment() bool {
 	return os.Getenv("E2E_TEMPLATE_NAMESPACE") == "ate-demo-counter-microvm"
+	// --- End Kagent ---
 }
 
 func callActor(t *testing.T, actorRef resources.ActorRef) (string, error) {

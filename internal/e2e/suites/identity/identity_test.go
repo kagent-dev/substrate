@@ -300,6 +300,7 @@ func createAndResumeActor(t *testing.T, ctx context.Context, clients *e2e.Client
 
 func whoami(t *testing.T, ctx context.Context, rc *e2e.RouterClient, id string) whoamiResponse {
 	t.Helper()
+	// --- Start Kagent ---
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		out, err := tryWhoami(ctx, rc, id)
@@ -311,6 +312,7 @@ func whoami(t *testing.T, ctx context.Context, rc *e2e.RouterClient, id string) 
 		}
 		time.Sleep(time.Second)
 	}
+	// --- End Kagent ---
 }
 
 // lookup asks the probe to resolve host from inside the actor.

@@ -70,6 +70,7 @@ data:
       - path:
           pathPrefix: /
       policies: &substrate-ingress
+        # --- Start Kagent ---
         # Reject duplicates in both CONNECT and inner request headers, even
         # when actor selection uses only one of those header maps.
         directResponse:
@@ -81,6 +82,7 @@ data:
                size(request.headers.raw()['ate-target-actor']) != 1)
             status: 404
             body: Invalid ate-target-actor header
+        # --- End Kagent ---
         substrateIngress:
           host: api.ate-system.svc:443
           connectTargetPort: 8443

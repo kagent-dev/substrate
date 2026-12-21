@@ -35,7 +35,9 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	// --- Start Kagent ---
 	"google.golang.org/grpc/credentials/insecure"
+	// --- End Kagent ---
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/tools/cache"
@@ -91,11 +93,13 @@ type DialerOption func(*AteletDialer)
 // while still exercising the real lookup, dial and connection-cache path.
 func WithDialCredentials(build func(expectedPodUID string) (credentials.TransportCredentials, error)) DialerOption {
 	return func(d *AteletDialer) { d.dialCredentials = build }
+	// --- Start Kagent ---
 }
 
 // WithInsecureCredentials disables transport security for local clusters without Pod Certificates.
 func WithInsecureCredentials() DialerOption {
 	return WithDialCredentials(func(string) (credentials.TransportCredentials, error) { return insecure.NewCredentials(), nil })
+	// --- End Kagent ---
 }
 
 // WithNodeGetter sets how NodeGone reads a node. getNode returns the API

@@ -340,7 +340,9 @@ spec:
           sources:
           - podCertificate:
               signerName: servicedns.podcert.ate.dev/identity
+              # --- Start Kagent ---
               keyType: ECDSAP384
+              # --- End Kagent ---
               credentialBundlePath: credential-bundle.pem
           - clusterTrustBundle:
               signerName: servicedns.podcert.ate.dev/identity
@@ -353,7 +355,9 @@ spec:
           sources:
           - podCertificate:
               signerName: podidentity.podcert.ate.dev/identity
+              # --- Start Kagent ---
               keyType: ECDSAP384
+              # --- End Kagent ---
               credentialBundlePath: credential-bundle.pem
           - clusterTrustBundle:
               signerName: podidentity.podcert.ate.dev/identity
@@ -366,13 +370,17 @@ spec:
           sources:
           - podCertificate:
               signerName: postgres.podcert.ate.dev/identity
+              # --- Start Kagent ---
               keyType: ECDSAP384
+              # --- End Kagent ---
               credentialBundlePath: substrate_owner_user.pem
               userAnnotations:
                 postgres.podcert.ate.dev/username: substrate_owner_user
           - podCertificate:
               signerName: postgres.podcert.ate.dev/identity
+              # --- Start Kagent ---
               keyType: ECDSAP384
+              # --- End Kagent ---
               credentialBundlePath: substrate_readwrite_user.pem
               userAnnotations:
                 postgres.podcert.ate.dev/username: substrate_readwrite_user

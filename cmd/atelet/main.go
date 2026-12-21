@@ -110,7 +110,9 @@ var (
 	ateapiAddress         = pflag.String("ateapi-address", "k8s:///api.ate-system.svc:443", "ateapi gRPC target used by the credential broker.")
 	ateapiCAFile          = pflag.String("ateapi-ca-file", "/run/servicedns.podcert.ate.dev/trust-bundle.pem", "CA bundle used to verify ateapi.")
 	ateapiServerName      = pflag.String("ateapi-server-name", "api.ate-system.svc", "DNS name expected on the ateapi certificate.")
-	grpcInsecure          = pflag.Bool("grpc-insecure", false, "Serve gRPC without transport security. Intended only for local clusters without Pod Certificates.")
+	// --- Start Kagent ---
+	grpcInsecure = pflag.Bool("grpc-insecure", false, "Serve gRPC without transport security. Intended only for local clusters without Pod Certificates.")
+	// --- End Kagent ---
 
 	// The kubelet already knows how to authenticate to its node's cloud
 	// registry, via an exec plugin the node ships. Pointing atelet at the same
@@ -395,6 +397,7 @@ func main() {
 		serverboot.Fatal(ctx, "Object-store plugin is not serving", err)
 	}
 
+	// --- Start Kagent ---
 	var ateapiConn *grpc.ClientConn
 	var workerService ateapi.WorkerServiceClient
 	var reporter snapshottracker.Reporter
@@ -419,6 +422,7 @@ func main() {
 		workerService = ateapi.NewWorkerServiceClient(ateapiConn)
 		reporter = &trackerReporter{workers: workerService}
 	}
+	// --- End Kagent ---
 
 	if err := snapshottracker.MigrateSnapshotStateFiles(); err != nil {
 		serverboot.Fatal(ctx, "Failed to migrate the actors' snapshot state files", err)
@@ -446,7 +450,9 @@ func main() {
 		snapshottracker.WithUploadWorkers(*snapshotUploadWorkers),
 		snapshottracker.WithDetachWorkers(*snapshotDetachWorkers),
 		snapshottracker.WithInstruments(trackerInstruments),
+		// --- Start Kagent ---
 		snapshottracker.WithReporter(reporter),
+		// --- End Kagent ---
 		snapshottracker.WithReportWorkers(*snapshotReportWorkers),
 		snapshottracker.WithReportGiveUpAfter(*snapshotReportGiveUpAfter),
 		snapshottracker.WithTrashReaper(asyncTrash))
@@ -482,6 +488,7 @@ func main() {
 	snapshots.Start()
 	go systemInfoVolumes.run(ctx)
 
+	// --- Start Kagent ---
 	serverOpts := ateletServerOptions(insecure.NewCredentials())
 	nodeName := os.Getenv("NODE_NAME")
 	if *grpcInsecure {
@@ -542,6 +549,7 @@ func main() {
 	if nodeName == "" {
 		serverboot.Fatal(ctx, "Failed to determine local node", fmt.Errorf("NODE_NAME must be set when --grpc-insecure is enabled"))
 	}
+	// --- End Kagent ---
 
 	// SandboxConfigs and WorkerPools feed the workerSandboxSyncer: the pools
 	// tell it which SandboxConfig each local worker uses.
@@ -553,7 +561,9 @@ func main() {
 	// binary) is logged by the informer and leaves the files as they are.
 	//
 	// 0 disables periodic resync. Both react to watch events and retry on their own.
+	// --- Start Kagent ---
 	ateFactory, workerPodFactory := newWorkerInformers(ateClient, k8sClient, *watchNamespace, nodeName)
+	// --- End Kagent ---
 	eventBroadcaster := events.NewBroadcaster(&events.EventSinkImpl{Interface: k8sClient.EventsV1()})
 	if err := eventBroadcaster.StartRecordingToSinkWithContext(ctx); err != nil {
 		serverboot.Fatal(ctx, "Failed to start the event broadcaster", err)
@@ -581,6 +591,10 @@ func main() {
 	ateFactory.Start(stopCh)
 	workerPodFactory.Start(stopCh)
 
+	// --- Start Kagent ---
+	// Kagent starts the credential broker in the TLS branch above instead:
+	// with --grpc-insecure there is no Pod identity to secure it with.
+	// --- End Kagent ---
 	// Workers already registered with the control plane may be sent actors
 	// the moment atelet is reachable; the runtime index loaded above is what
 	// makes that safe after a restart.
@@ -589,7 +603,9 @@ func main() {
 		serverboot.Fatal(ctx, "Failed to listen", err)
 	}
 	close(serving)
+	// --- Start Kagent ---
 	svr := grpc.NewServer(serverOpts...)
+	// --- End Kagent ---
 	ateletpb.RegisterAteletServer(svr, wmService)
 	reflection.Register(svr)
 	slog.InfoContext(ctx, "WorkersManagerService listening", slog.Any("address", lis.Addr()))
