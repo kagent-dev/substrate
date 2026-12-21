@@ -149,6 +149,9 @@ spec:
           mountPath: /run/objectstore-plugin
         - { name: servicedns, mountPath: /run/servicedns.podcert.ate.dev, readOnly: true }
         - { name: podidentity, mountPath: /run/podidentity.podcert.ate.dev, readOnly: true }
+{{- with include "substrate.objectStoreCABundle.volumeMount" . }}
+{{- . | nindent 8 }}
+{{- end }}
       containers:
       - name: ate-api-server
         securityContext:
@@ -265,6 +268,9 @@ spec:
       volumes:
       - name: objectstore-plugin
         emptyDir: {}
+{{- with include "substrate.objectStoreCABundle.volume" . }}
+{{- . | nindent 6 }}
+{{- end }}
       - name: servicedns
         projected:
           sources:

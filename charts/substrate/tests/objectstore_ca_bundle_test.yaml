@@ -1,0 +1,176 @@
+# Copyright 2026 The Agent Substrate Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+suite: Object-store plugin CA bundle
+templates:
+- ate-api-server.yaml
+- ate-api-server-envvars.yaml
+- atelet.yaml
+release:
+  name: rel
+  namespace: ate-system
+tests:
+- it: adds no CA bundle by default
+  asserts:
+  - notContains:
+      path: spec.template.spec.volumes
+      content:
+        name: objectstore-ca-bundle
+      any: true
+    template: ate-api-server.yaml
+    documentSelector: &deployment
+      path: kind
+      value: Deployment
+  - notContains:
+      path: spec.template.spec.initContainers[?(@.name == "objectstore-plugin")].env
+      content:
+        name: SSL_CERT_DIR
+      any: true
+    template: ate-api-server.yaml
+    documentSelector: *deployment
+  - notContains:
+      path: spec.template.spec.volumes
+      content:
+        name: objectstore-ca-bundle
+      any: true
+    template: atelet.yaml
+    documentSelector: &daemonset
+      path: kind
+      value: DaemonSet
+  - notContains:
+      path: spec.template.spec.initContainers[?(@.name == "objectstore-plugin")].env
+      content:
+        name: SSL_CERT_DIR
+      any: true
+    template: atelet.yaml
+    documentSelector: *daemonset
+
+- it: adds the ConfigMap key to the roots of both plugins
+  set:
+    objectStorePlugin.caBundle.configMap: private-ca
+  asserts:
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: objectstore-ca-bundle
+        configMap:
+          name: private-ca
+          items:
+          - key: ca.crt
+            path: ca.crt
+    template: ate-api-server.yaml
+    documentSelector: *deployment
+  - contains:
+      path: spec.template.spec.initContainers[?(@.name == "objectstore-plugin")].volumeMounts
+      content:
+        name: objectstore-ca-bundle
+        mountPath: /run/objectstore-ca-bundle
+        readOnly: true
+    template: ate-api-server.yaml
+    documentSelector: *deployment
+  - contains:
+      path: spec.template.spec.initContainers[?(@.name == "objectstore-plugin")].env
+      content:
+        name: SSL_CERT_DIR
+        value: /run/objectstore-ca-bundle
+    template: ate-api-server.yaml
+    documentSelector: *deployment
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: objectstore-ca-bundle
+        configMap:
+          name: private-ca
+          items:
+          - key: ca.crt
+            path: ca.crt
+    template: atelet.yaml
+    documentSelector: *daemonset
+  - contains:
+      path: spec.template.spec.initContainers[?(@.name == "objectstore-plugin")].volumeMounts
+      content:
+        name: objectstore-ca-bundle
+        mountPath: /run/objectstore-ca-bundle
+        readOnly: true
+    template: atelet.yaml
+    documentSelector: *daemonset
+  - contains:
+      path: spec.template.spec.initContainers[?(@.name == "objectstore-plugin")].env
+      content:
+        name: SSL_CERT_DIR
+        value: /run/objectstore-ca-bundle
+    template: atelet.yaml
+    documentSelector: *daemonset
+  # The value reaches only the plugins.
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: SSL_CERT_DIR
+      any: true
+    template: ate-api-server.yaml
+    documentSelector: *deployment
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: SSL_CERT_DIR
+      any: true
+    template: atelet.yaml
+    documentSelector: *daemonset
+
+- it: reads a custom ConfigMap key
+  set:
+    objectStorePlugin.caBundle.configMap: org-ca
+    objectStorePlugin.caBundle.key: bundle.pem
+  asserts:
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: objectstore-ca-bundle
+        configMap:
+          name: org-ca
+          items:
+          - key: bundle.pem
+            path: ca.crt
+    template: ate-api-server.yaml
+    documentSelector: *deployment
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: objectstore-ca-bundle
+        configMap:
+          name: org-ca
+          items:
+          - key: bundle.pem
+            path: ca.crt
+    template: atelet.yaml
+    documentSelector: *daemonset
+
+- it: requires a key when a ConfigMap is set
+  template: atelet.yaml
+  set:
+    objectStorePlugin.caBundle.configMap: org-ca
+    objectStorePlugin.caBundle.key: ""
+  asserts:
+  - failedTemplate:
+      errorMessage: objectStorePlugin.caBundle.key is required
+
+- it: requires a key for ate-api-server without atelet
+  template: ate-api-server.yaml
+  set:
+    atelet.enabled: false
+    objectStorePlugin.caBundle.configMap: org-ca
+    objectStorePlugin.caBundle.key: ""
+  asserts:
+  - failedTemplate:
+      errorMessage: objectStorePlugin.caBundle.key is required

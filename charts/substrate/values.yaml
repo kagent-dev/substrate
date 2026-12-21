@@ -119,6 +119,18 @@ objectStorePlugin:
   # for actor-scoped snapshot transfers. Unused by S3/RustFS.
   transferServiceAccount: ""
   extraEnv: []
+  # PEM CA certificates both object-store plugins trust for object storage, in
+  # addition to the roots of their image, from a ConfigMap key in the release
+  # namespace. Set it for an endpoint whose certificate a private CA signs.
+  # The ate-api-server and atelet pods do not start while the ConfigMap or key
+  # is missing. A key with no valid PEM certificate is ignored, and snapshot
+  # transfers then fail with "x509: certificate signed by unknown authority".
+  # The plugins read the certificates at startup, so restart ate-api-server and
+  # atelet after updating the ConfigMap. Every plugin connection that uses the
+  # system roots trusts these certificates. An empty name turns it off.
+  caBundle:
+    configMap: ""
+    key: ca.crt
   control:
     resources: {}
   node:
