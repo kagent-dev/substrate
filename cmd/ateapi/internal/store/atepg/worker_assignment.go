@@ -133,13 +133,17 @@ func (p *Persistence) BindActorToWorker(ctx context.Context, workerName string, 
 	return updated, nil
 }
 
+// --- Start Kagent ---
 func (p *Persistence) UpdateActorAndRelease(ctx context.Context, actorRef resources.ActorRef, precondition store.Precondition, mutate func(*ateapi.Actor) error) (*ateapi.Actor, *ateapi.Worker, error) {
 	if err := precondition.ValidateRequired(); err != nil {
 		return nil, nil, err
+		// --- End Kagent ---
 	}
 	actorUID := precondition.UID
 	var updated *ateapi.Actor
+	// --- Start Kagent ---
 	released, err := p.writeAndAppendEvent(ctx, store.WorkerEventUpdated, func(ctx context.Context, tx pgx.Tx) (*ateapi.Worker, error) {
+		// --- End Kagent ---
 		released, err := releaseActor(ctx, tx, actorUID)
 		if err != nil {
 			return nil, err
@@ -152,9 +156,11 @@ func (p *Persistence) UpdateActorAndRelease(ctx context.Context, actorRef resour
 		return released, nil
 	})
 	if err != nil {
+		// --- Start Kagent ---
 		return nil, nil, err
 	}
 	return updated, released, nil
+	// --- End Kagent ---
 }
 
 // releaseActor deletes actorUID's assignment, wherever it is, and returns the

@@ -42,8 +42,10 @@ func TestMakeCAPoolDefaultKeyTypeIsECDSA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// --- Start Kagent ---
 	if got != localca.KeyTypeECDSAP384 {
 		t.Errorf("default key type = %v, want KeyTypeECDSAP384", got)
+		// --- End Kagent ---
 	}
 }
 
@@ -69,8 +71,10 @@ func TestNewJWTPoolSecretWithFlagDefaults(t *testing.T) {
 		t.Fatalf("pool has %d authorities, want 1", len(pool.Authorities))
 	}
 	authority := pool.Authorities[0]
+	// --- Start Kagent ---
 	if authority.Algorithm != "ES384" {
 		t.Errorf("Algorithm = %q, want ES384", authority.Algorithm)
+		// --- End Kagent ---
 	}
 	thumbprint, err := localjwtauthority.Thumbprint(authority.SigningKey.Public())
 	if err != nil {

@@ -394,7 +394,9 @@ func (w *ActorWorkflow) ensureSuspendedFinalized(ctx context.Context, actorRef r
 	// above, so an out-of-band write since then fails the update instead of
 	// being overwritten.
 	t = time.Now()
+	// --- Start Kagent ---
 	storedActor, released, err := w.store.UpdateActorAndRelease(ctx, actorRef, store.PreconditionFrom(latestActor), func(toUpdate *ateapi.Actor) error {
+		// --- End Kagent ---
 		toUpdate.Status.State = ateapi.ActorState_ACTOR_STATE_SUSPENDED
 		// The precondition makes toUpdate the version applied was built from.
 		toUpdate.Status.Snapshots = applied.GetSnapshots()
@@ -418,9 +420,11 @@ func (w *ActorWorkflow) ensureSuspendedFinalized(ctx context.Context, actorRef r
 	dUpdateActor = time.Since(t)
 	if err != nil {
 		return nil, actorWriteError(actorRef, latestActor.GetMetadata().GetUid(), err)
+		// --- Start Kagent ---
 	}
 	if w.workerCache != nil && released != nil {
 		w.workerCache.Observe(released)
+		// --- End Kagent ---
 	}
 	logActorStateChanged(ctx, storedActor, ateattr.OperationSuspend)
 

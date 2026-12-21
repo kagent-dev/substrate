@@ -414,7 +414,9 @@ func TestApplyLatestDurableLogsStaleReports(t *testing.T) {
 func TestApplyReportedSnapshotState(t *testing.T) {
 	ctx := context.Background()
 	persistence := newTestPersistence(t)
+	// --- Start Kagent ---
 	w := newMarkOnlyWorkflow(persistence)
+	// --- End Kagent ---
 	tmpl, err := persistence.CreateActorTemplate(ctx, &ateapi.ActorTemplate{
 		Metadata:       &ateapi.ResourceMetadata{Atespace: reportAtespace, Name: "tmpl"},
 		SnapshotConfig: &ateapi.SnapshotConfig{StorageLocation: testStorageLocation},

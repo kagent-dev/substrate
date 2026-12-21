@@ -169,14 +169,18 @@ func TestFollowsKeyChanges(t *testing.T) {
 }
 
 func TestDiscoveryAdvertisesPoolAlgorithms(t *testing.T) {
+	// --- Start Kagent ---
 	s := newServer(t, "https://idp.ate-system.svc", &fakeKeys{keys: verificationKeys(t, "RS256", "ES384", "ES256", "ES256")})
+	// --- End Kagent ---
 	var doc struct {
 		Algorithms []string `json:"id_token_signing_alg_values_supported"`
 	}
 	if err := json.Unmarshal(get(s, http.MethodGet, "/.well-known/openid-configuration").Body.Bytes(), &doc); err != nil {
 		t.Fatal(err)
 	}
+	// --- Start Kagent ---
 	if diff := cmp.Diff([]string{"ES256", "ES384", "RS256"}, doc.Algorithms); diff != "" {
+		// --- End Kagent ---
 		t.Errorf("algorithms (-want +got):\n%s", diff)
 	}
 }

@@ -17,13 +17,17 @@ package controlapi
 import (
 	"context"
 	"testing"
+	// --- Start Kagent ---
 	"time"
+	// --- End Kagent ---
 
 	"github.com/google/go-cmp/cmp"
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/cmd/ateapi/internal/store"
 	"go.ate.dev/substrate/cmd/ateapi/internal/store/storetest"
+	// --- Start Kagent ---
 	"go.ate.dev/substrate/cmd/ateapi/internal/workercache"
+	// --- End Kagent ---
 	"go.ate.dev/substrate/internal/apierror"
 	"go.ate.dev/substrate/internal/ateattr"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
@@ -142,10 +146,12 @@ func TestSuspendActorAsync_Finalized_RecordsFidelity(t *testing.T) {
 			st := newTestPersistence(t)
 			seedSuspendTemplate(t, ctx, st, &ateapi.SnapshotConfig{PreferredFidelity: tc.preferred})
 			w, _ := newWireCaptureWorkflow(t, st)
+			// --- Start Kagent ---
 			// Without a watch running, finalization must notify the scheduler itself.
 			w.workerCache = workercache.New(nil, time.Minute)
 			var observed *ateapi.Worker
 			w.workerCache.AddHandler(func(worker *ateapi.Worker) { observed = worker })
+			// --- End Kagent ---
 			actorRef := resources.ActorRef{Atespace: "team-a", Name: "actor-1"}
 
 			wantRuntime := &ateapi.ActorSandboxRuntime{
@@ -205,6 +211,7 @@ func TestSuspendActorAsync_Finalized_RecordsFidelity(t *testing.T) {
 			}
 			if a := firstAssignment(t, st, wireTestAssignment().GetWorker().GetName()); a != nil {
 				t.Errorf("worker assignment = %v, want released", a)
+				// --- Start Kagent ---
 			}
 			if observed == nil {
 				t.Fatal("worker cache was not notified of the released capacity")
@@ -215,6 +222,7 @@ func TestSuspendActorAsync_Finalized_RecordsFidelity(t *testing.T) {
 			}
 			if diff := cmp.Diff(released, observed, protocmp.Transform()); diff != "" {
 				t.Errorf("cached worker differs from released worker (-want +got):\n%s", diff)
+				// --- End Kagent ---
 			}
 		})
 	}

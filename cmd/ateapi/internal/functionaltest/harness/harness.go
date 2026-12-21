@@ -149,7 +149,9 @@ func New(t *testing.T, opts ...Option) *Harness {
 	// and reconcilers stop before their database goes away.
 	t.Cleanup(cancel)
 
+	// --- Start Kagent ---
 	jwtAuthority, err := localjwtauthority.GenerateAuthority("ES384", "1")
+	// --- End Kagent ---
 	if err != nil {
 		t.Fatalf("generating the actor JWT authority: %v", err)
 	}
@@ -175,15 +177,17 @@ func New(t *testing.T, opts ...Option) *Harness {
 			}),
 			controlapi.WithContextDialer(h.dialAtelet),
 		},
-		ServerCreds:               credentials.NewTLS(serverTLS),
-		Authn:                     noTokens(),
-		Authorizer:                authorizer,
-		ObjectStorePlugin:         objectstorev1.NewControlProviderClient(dialInMemory(t, serveInMemory(t, h.ObjectStore.grpcServer()))),
-		SnapshotLocation:          StorageLocation,
-		ActorJWTIssuer:            ActorJWTIssuer,
-		ActorJWTAuthorities:       &localjwtauthority.ConcretePool{Authorities: []*localjwtauthority.Authority{jwtAuthority}, ActiveForSigning: "1"},
-		ActorIDCAs:                &localca.ConcretePool{CAs: []*localca.CA{actorCA}, ActiveForSigning: "1"},
-		ActorWorkflowDeadline:     30 * time.Second,
+		ServerCreds:         credentials.NewTLS(serverTLS),
+		Authn:               noTokens(),
+		Authorizer:          authorizer,
+		ObjectStorePlugin:   objectstorev1.NewControlProviderClient(dialInMemory(t, serveInMemory(t, h.ObjectStore.grpcServer()))),
+		SnapshotLocation:    StorageLocation,
+		ActorJWTIssuer:      ActorJWTIssuer,
+		ActorJWTAuthorities: &localjwtauthority.ConcretePool{Authorities: []*localjwtauthority.Authority{jwtAuthority}, ActiveForSigning: "1"},
+		ActorIDCAs:          &localca.ConcretePool{CAs: []*localca.CA{actorCA}, ActiveForSigning: "1"},
+		// --- Start Kagent ---
+		ActorWorkflowDeadline: 30 * time.Second,
+		// --- End Kagent ---
 		TemplateResyncInterval:    templateResync,
 		TemplateReconcilerWorkers: controlapi.DefaultTemplateReconcilerWorkers,
 		// Every gate is on, and a test uses a preview feature only through a

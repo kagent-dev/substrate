@@ -127,15 +127,17 @@ func TestJWKSRejects(t *testing.T) {
 		t.Fatal(err)
 	}
 	tests := map[string][]*VerificationKey{
-		"no keys":              nil,
-		"missing ID":           {{Algorithm: "RS256", PublicKey: rsaKey}},
-		"duplicate ID":         {{KeyID: "k", Algorithm: "RS256", PublicKey: rsaKey}, {KeyID: "k", Algorithm: "ES256", PublicKey: ecKey}},
-		"missing algorithm":    {{KeyID: "k", PublicKey: rsaKey}},
-		"ES256 with RSA key":   {{KeyID: "k", Algorithm: "ES256", PublicKey: rsaKey}},
-		"RS256 with EC key":    {{KeyID: "k", Algorithm: "RS256", PublicKey: ecKey}},
-		"HMAC algorithm":       {{KeyID: "k", Algorithm: "HS256", PublicKey: rsaKey}},
+		"no keys":            nil,
+		"missing ID":         {{Algorithm: "RS256", PublicKey: rsaKey}},
+		"duplicate ID":       {{KeyID: "k", Algorithm: "RS256", PublicKey: rsaKey}, {KeyID: "k", Algorithm: "ES256", PublicKey: ecKey}},
+		"missing algorithm":  {{KeyID: "k", PublicKey: rsaKey}},
+		"ES256 with RSA key": {{KeyID: "k", Algorithm: "ES256", PublicKey: rsaKey}},
+		"RS256 with EC key":  {{KeyID: "k", Algorithm: "RS256", PublicKey: ecKey}},
+		"HMAC algorithm":     {{KeyID: "k", Algorithm: "HS256", PublicKey: rsaKey}},
+		// --- Start Kagent ---
 		"ES256 with P-384 key": {{KeyID: "k", Algorithm: "ES256", PublicKey: &p384.PublicKey}},
 		"ES384 with P-256 key": {{KeyID: "k", Algorithm: "ES384", PublicKey: ecKey}},
+		// --- End Kagent ---
 		"unsupported key type": {{KeyID: "k", Algorithm: "EdDSA", PublicKey: edKey}},
 	}
 	for name, keys := range tests {
@@ -146,12 +148,16 @@ func TestJWKSRejects(t *testing.T) {
 }
 
 func TestToJWKRejectsOtherCurves(t *testing.T) {
+	// --- Start Kagent ---
 	p521, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	// --- End Kagent ---
 	if err != nil {
 		t.Fatal(err)
 	}
+	// --- Start Kagent ---
 	if j, err := toJWK(&VerificationKey{KeyID: "k", Algorithm: "ES512", PublicKey: &p521.PublicKey}); err == nil {
 		t.Errorf("toJWK(P-521 key) = %+v, want error", j)
+		// --- End Kagent ---
 	}
 }
 
