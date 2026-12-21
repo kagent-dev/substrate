@@ -53,3 +53,40 @@ no comment syntax. Merged PostgreSQL migrations are locked by
 `hack/verify/postgresql-migrations.sh`, so they cannot hold markers.
 Manifests that `hack/render-manifests.sh` renders from the fork's charts are
 generated: change the chart instead.
+
+## Checking
+
+`internal/forkmarkers` enforces the convention in `go test ./...`, so every PR
+runs it. `TestRepository` compares the checkout with the upstream commit in
+`hack/fork/upstream-base` and needs that commit in the clone (`fetch-depth: 0`
+in CI). Run the same check directly, with every finding and its fix:
+
+```sh
+go run ./internal/forkmarkers/cmd/forkmarkers check
+```
+
+To mark an unmarked change, edit the file and run
+`go run ./internal/forkmarkers/cmd/forkmarkers wrap <path>`. It wraps each
+difference from upstream in a block and adds empty blocks for deletions, which
+it lists: write the comment each one needs. Review the placement, run `gofmt`,
+and check again.
+
+`hack/fork/ownership.yaml` holds what markers cannot express, each entry with a
+reason:
+
+- `exempt`: shared paths that are not checked, such as generated files.
+- `removed`: upstream files the fork deletes.
+- `embedded`: files whose markers sit inside a literal, YAML value or shell
+  here-document whose language reads them as comments, such as a
+  `postgresql.conf` value.
+- `backports`: upstream commits applied before a sync. Each entry fails once
+  `hack/fork/upstream-base` contains its commit, prompting its removal.
+
+The check also fails on a block with nothing inside it, so every deletion
+explains itself. In Go files it compares lines with the spacing between tokens
+collapsed, so gofmt realignment caused by a marker is not a fork change; spacing
+inside strings and comments still counts.
+
+Entries whose patterns match no file fail the check, so the manifest stays
+current. Change `internal/forkmarkers` and the manifest in ordinary fork PRs,
+not in sync merges.
