@@ -87,7 +87,8 @@ spec:
     - protocol: TCP
       port: exchange
 ---
-# The bundled postgres is reached only by ate-api-server. The installer runs
+# The bundled postgres is reached only by ate-api-server, and by the egress
+# gateway when it keeps a catalog. The installer runs
 # psql through `kubectl exec`, and the probes are exec probes, so neither needs
 # network access.
 apiVersion: networking.k8s.io/v1
@@ -106,6 +107,11 @@ spec:
     - podSelector:
         matchLabels:
           app: ate-api-server
+{{- if .Values.atenetEgress.catalog.enabled }}
+    - podSelector:
+        matchLabels:
+          app: atenet-egress
+{{- end }}
     ports:
     - protocol: TCP
       port: postgres

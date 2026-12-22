@@ -46,7 +46,7 @@ else
   "${KUBECTL[@]}" apply -f "${ROOT}/manifests/ate-install/postgres/postgres.yaml"
 fi
 "${KUBECTL[@]}" -n ate-system rollout status statefulset/postgres --timeout=5m
-"${KUBECTL[@]}" -n ate-system exec -i postgres-0 -c postgres -- \
+cat "${ROOT}/pkg/postgressetup/setup.sql" "${ROOT}/pkg/postgressetup/gatewaycatalog.sql" | "${KUBECTL[@]}" -n ate-system exec -i postgres-0 -c postgres -- \
   psql --no-psqlrc --set=ON_ERROR_STOP=1 --single-transaction --username=postgres --dbname=atepg \
   --set=substrate_schema=substrate \
   --set=substrate_owner_role=substrate_owner \
@@ -54,7 +54,7 @@ fi
   --set=substrate_owner_password="" \
   --set=substrate_readwrite_role=substrate_readwrite \
   --set=substrate_readwrite_user=substrate_readwrite_user \
-  --set=substrate_readwrite_password="" < "${ROOT}/pkg/postgressetup/setup.sql"
+  --set=substrate_readwrite_password=""
 
 tls='sslmode=verify-full&sslrootcert=/run/servicedns.podcert.ate.dev/trust-bundle.pem'
 "${KUBECTL[@]}" -n ate-system create secret generic substrate-postgres-readwrite \
@@ -62,4 +62,7 @@ tls='sslmode=verify-full&sslrootcert=/run/servicedns.podcert.ate.dev/trust-bundl
   --dry-run=client -o yaml | "${KUBECTL[@]}" apply -f -
 "${KUBECTL[@]}" -n ate-system create secret generic substrate-postgres-owner \
   --from-literal="ownerConnectionString=postgresql://substrate_owner_user@postgres.ate-system.svc:5432/atepg?${tls}&sslcert=/run/postgres.podcert.ate.dev/substrate_owner_user.pem&sslkey=/run/postgres.podcert.ate.dev/substrate_owner_user.pem" \
+  --dry-run=client -o yaml | "${KUBECTL[@]}" apply -f -
+"${KUBECTL[@]}" -n ate-system create secret generic agentgateway-postgres \
+  --from-literal="connectionString=postgresql://agentgateway_user@postgres.ate-system.svc:5432/atepg?${tls}&sslcert=/run/postgres.podcert.ate.dev/agentgateway_user.pem&sslkey=/run/postgres.podcert.ate.dev/agentgateway_user.pem" \
   --dry-run=client -o yaml | "${KUBECTL[@]}" apply -f -

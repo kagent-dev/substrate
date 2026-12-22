@@ -33,6 +33,10 @@ nodeSelector:
 postgresClientNamespace: ate-system
 # Service account used by the Substrate API server.
 postgresClientServiceAccount: ate-api-server
+# Service account of the egress gateway, in postgresClientNamespace. It may
+# request a certificate for the gateway's catalog login, agentgateway_user.
+# Empty allows none.
+postgresGatewayServiceAccount: atenet-egress
 
 # Additional service accounts allowed to request PostgreSQL login certificates.
 # Each entry uses namespace/service-account=username[,username] form and may

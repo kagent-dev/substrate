@@ -285,6 +285,29 @@ certificates for the bundled development database.
 For an operator-managed database, the operator must provision the identities,
 schema, and grants, and create both connection Secrets in the release namespace.
 
+### Egress gateway catalog
+
+With `atenetEgress.catalog.enabled`, the egress gateway keeps its catalog of
+models and MCP servers in PostgreSQL. `hack/install-postgres.sh` and
+`kubectl ate install` prepare the bundled database for it: a certificate login
+and schema of its own, and the `agentgateway-postgres` connection Secret. The
+login has no access to Substrate's schema. To use the catalog there, set:
+
+- `atenetEgress.catalog.enabled=true`
+- `atenetEgress.catalog.clientCertificate.enabled=true`, which
+  `kubectl ate install` sets for you
+
+A bundled database created before this setup existed needs
+`hack/install-postgres.sh` run once more before you enable the catalog; add
+`--kind` if `kubectl ate install` created it. PostgreSQL takes a few minutes to
+load the new access rule, and the gateway restarts until then.
+`kubectl ate upgrade` does not change the database.
+
+For an operator-managed database, run
+[`pkg/postgressetup/gatewaycatalog.sql`](../../pkg/postgressetup/gatewaycatalog.sql)
+as an administrator, give `agentgateway_user` a way to sign in, and create the
+Secret named by `atenetEgress.catalog.connectionStringSecretRef`.
+
 Substrate runs `SET ROLE` for each new connection. It rejects a login without
 the required membership.
 

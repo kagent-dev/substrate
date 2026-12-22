@@ -29,6 +29,10 @@ server. It defaults to `ate-system`. Set `postgresClientServiceAccount` to the A
 server ServiceAccount name; it defaults to `ate-api-server`. Other application
 release names prefix this name (for example, `team-ate-api-server`).
 
+Set `postgresGatewayServiceAccount` to the egress gateway's ServiceAccount name,
+in the same namespace. It defaults to `atenet-egress` and may request only the
+login of the gateway's catalog, `agentgateway_user`. An empty value allows none.
+
 Use `postgresClients` to authorize additional service accounts to request fixed
 PostgreSQL login identities. Entries use
 `namespace/service-account=username[,username]` form. The controller refuses
