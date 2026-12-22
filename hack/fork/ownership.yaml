@@ -35,7 +35,7 @@ exempt:
     they keep the header they merged with and cannot hold markers.
 - paths: [manifests/ate-install/pod-certificate-controller.yaml]
   reason: >-
-    The fork renders it from charts/substrate-podcert with
+    The fork renders it from kagent-charts/substrate-podcert with
     hack/render-manifests.sh, which would drop markers.
 removed: []
 embedded:
