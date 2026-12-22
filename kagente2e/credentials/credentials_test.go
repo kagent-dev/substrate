@@ -65,7 +65,7 @@ const labelKey = "kagent.dev/e2e-credential"
 //	  Then the gateway refuses with 403
 //
 //	Scenario: namespace outside the grant
-//	  Given a granted atespace and a Secret in another namespace
+//	  Given a granted atespace whose own Secret was injected, and a Secret in another namespace
 //	  When its actor references that Secret
 //	  Then the gateway refuses with 403
 //
@@ -75,14 +75,18 @@ const labelKey = "kagent.dev/e2e-credential"
 //	  Then the origin answers 204
 //
 //	Scenario: label selector refuses an unlabeled Secret
-//	  Given the same grant and a Secret holding the same token without the label
+//	  Given the same grant, which admitted the labeled Secret, and a Secret holding the same token without the label
 //	  When its actor references that Secret
 //	  Then the gateway refuses with 403
 //
 //	Scenario: label selector refuses a Secret with the wrong label value
-//	  Given the same grant and a Secret labeled kagent.dev/e2e-credential: denied
+//	  Given the same grant, which admitted the labeled Secret, and a Secret labeled kagent.dev/e2e-credential: denied
 //	  When its actor references that Secret
 //	  Then the gateway refuses with 403
+//
+// Each refusal first needs its positive case to have passed, and runs that
+// case itself when a -run filter left it out, so a refusal is never checked
+// against a grant that admits nothing.
 func TestKubernetesCredentialInjection(t *testing.T) {
 	ctx := t.Context()
 	clients := e2e.GetClients()
@@ -125,19 +129,35 @@ func TestKubernetesCredentialInjection(t *testing.T) {
 	t.Cleanup(router.Close)
 	// Keep the successful actor alive through the cache-isolation check.
 	suite := t
-	for _, tc := range []struct {
+	type credentialCase struct {
 		name, secretNamespace, secret, authorization, want string
-	}{
-		{"without-injection", "", "", "placeholder", "401"},
-		{"without-placeholder", namespace, "allowed", "", "401"},
-		{"allowed", namespace, "allowed", "placeholder", "204"},
-		{"atespace-denied", namespace, "allowed", "placeholder", "403"},
-		{"namespace-denied", otherNamespace, "allowed", "placeholder", "403"},
-		{"selector-labeled", labeledAtespace, "labeled", "placeholder", "204"},
-		{"selector-unlabeled", labeledAtespace, "unlabeled", "placeholder", "403"},
-		{"selector-wrong-value", labeledAtespace, "wrong-value", "placeholder", "403"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+		// requires names the positive case that must pass first.
+		requires string
+	}
+	cases := []credentialCase{
+		{"without-injection", "", "", "placeholder", "401", ""},
+		{"without-placeholder", namespace, "allowed", "", "401", ""},
+		{"allowed", namespace, "allowed", "placeholder", "204", ""},
+		{"atespace-denied", namespace, "allowed", "placeholder", "403", "allowed"},
+		{"namespace-denied", otherNamespace, "allowed", "placeholder", "403", "allowed"},
+		{"selector-labeled", labeledAtespace, "labeled", "placeholder", "204", ""},
+		{"selector-unlabeled", labeledAtespace, "unlabeled", "placeholder", "403", "selector-labeled"},
+		{"selector-wrong-value", labeledAtespace, "wrong-value", "placeholder", "403", "selector-labeled"},
+	}
+	byName := map[string]credentialCase{}
+	for _, tc := range cases {
+		byName[tc.name] = tc
+	}
+	passed := map[string]bool{}
+	var check func(t *testing.T, tc credentialCase)
+	check = func(t *testing.T, tc credentialCase) {
+		if req := tc.requires; req != "" && !passed[req] {
+			t.Run(req, func(t *testing.T) { check(t, byName[req]) })
+			if !passed[req] {
+				t.Fatalf("positive case %s did not pass, so this refusal would prove nothing", req)
+			}
+		}
+		{
 			atespace, actorTemplate := namespace, template
 			actorName := tc.name
 			switch tc.name {
@@ -210,6 +230,10 @@ func TestKubernetesCredentialInjection(t *testing.T) {
 				}
 				time.Sleep(2 * time.Second)
 			}
-		})
+			passed[tc.name] = true
+		}
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { check(t, tc) })
 	}
 }
