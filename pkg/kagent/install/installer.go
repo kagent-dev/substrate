@@ -27,10 +27,10 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
-	chartsfs "go.ate.dev/substrate/charts"
 	"go.ate.dev/substrate/internal/ateclient"
 	"go.ate.dev/substrate/internal/installdefaults"
 	"go.ate.dev/substrate/internal/version"
+	chartsfs "go.ate.dev/substrate/kagent-charts"
 )
 
 const (

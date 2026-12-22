@@ -24,7 +24,7 @@ cd "${ROOT}"
 go build -o bin/kubectl-ate ./cmd/kubectl-ate
 
 # valuesFiles resolve against the current directory for a config on stdin.
-bin/kubectl-ate install --chart-dir ./charts -c - <<EOF
+bin/kubectl-ate install --chart-dir ./kagent-charts -c - <<EOF
 timeout: 10m
 microvm:
   enabled: true

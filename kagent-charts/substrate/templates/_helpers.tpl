@@ -21,7 +21,7 @@ Usage:
   {{ include "substrate.fullname" (list "ate-api-server" .) }}
 
 When the release name is "substrate" (the canonical render in
-hack/render-manifests.sh — `helm template substrate charts/substrate`), this
+hack/render-manifests.sh — `helm template substrate kagent-charts/substrate`), this
 returns the bare component name, so the generated manifests/ate-install/
 files keep their historical names ("ate-api-server", "ate-controller", ...).
 

@@ -14,7 +14,7 @@ these in the default namespace:
 
 ```sh
 go run ./cmd/ate-setup create podcertificate-controller-cas
-helm upgrade --install substrate-podcert ./charts/substrate-podcert \
+helm upgrade --install substrate-podcert ./kagent-charts/substrate-podcert \
   --namespace podcertificate-controller-system --create-namespace \
   --wait --timeout=5m
 hack/install-postgres.sh --kind

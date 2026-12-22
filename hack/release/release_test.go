@@ -70,7 +70,7 @@ func TestPublishCharts(t *testing.T) {
 			t.Setenv("VERSION", tc.version)
 			t.Setenv("RELEASE_TEST_STATE", tc.state)
 			t.Setenv("RELEASE_TEST_FAIL", tc.fail)
-			cmd := exec.Command("bash", filepath.Join(root, ".github/scripts/release/publish-charts.sh"))
+			cmd := exec.Command("bash", filepath.Join(root, ".github/scripts/release/kagent-publish-charts.sh"))
 			cmd.Dir = root
 			out, err := cmd.CombinedOutput()
 			if (err != nil) != tc.wantErr {

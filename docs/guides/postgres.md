@@ -28,7 +28,7 @@ The namespace and service account are the authorization boundary. Kubernetes val
 
 ### Egress gateway catalog
 
-The egress gateway can keep a catalog of models and MCP servers in the bundled database. It signs in as `agentgateway_user` with its own certificate and owns one schema, `agentgateway`. It has no access to Substrate's schema. The Helm-based installers create the login and schema from [`pkg/postgressetup/gatewaycatalog.sql`](../../pkg/postgressetup/gatewaycatalog.sql). See the [chart README](../../charts/substrate/README.md#egress-gateway-catalog) to turn the catalog on.
+The egress gateway can keep a catalog of models and MCP servers in the bundled database. It signs in as `agentgateway_user` with its own certificate and owns one schema, `agentgateway`. It has no access to Substrate's schema. The Helm-based installers create the login and schema from [`pkg/postgressetup/gatewaycatalog.sql`](../../pkg/postgressetup/gatewaycatalog.sql). See the [chart README](../../kagent-charts/substrate/README.md#egress-gateway-catalog) to turn the catalog on.
 
 ### Additional clients
 

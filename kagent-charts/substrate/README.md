@@ -13,11 +13,11 @@ serves the cluster; the application chart does not deploy it.
 
 ```bash
 # CRDs
-helm upgrade --install substrate-crds ./charts/substrate-crds
+helm upgrade --install substrate-crds ./kagent-charts/substrate-crds
 
 # Create CA pools, then install their certificate controller
 go run ./cmd/ate-setup create podcertificate-controller-cas
-helm upgrade --install substrate-podcert ./charts/substrate-podcert \
+helm upgrade --install substrate-podcert ./kagent-charts/substrate-podcert \
   --namespace podcertificate-controller-system --create-namespace --wait
 
 # Install atelet as its own release, using the bundled RustFS
@@ -25,7 +25,7 @@ kubectl create namespace ate-system
 kubectl create secret generic rustfs-credentials -n ate-system \
   --from-literal=AWS_ACCESS_KEY_ID=rustfsadmin \
   --from-literal=AWS_SECRET_ACCESS_KEY=rustfsadmin
-helm upgrade --install substrate-atelet ./charts/substrate-atelet \
+helm upgrade --install substrate-atelet ./kagent-charts/substrate-atelet \
   --namespace ate-system \
   --set objectStore.endpoint=http://rustfs.ate-system.svc:9000 \
   --set objectStore.region=us-east-1 \
@@ -33,7 +33,7 @@ helm upgrade --install substrate-atelet ./charts/substrate-atelet \
   --set objectStore.credentialsSecret=rustfs-credentials
 
 # Install Substrate after creating the database identities and Secrets
-helm upgrade --install substrate ./charts/substrate \
+helm upgrade --install substrate ./kagent-charts/substrate \
   --namespace ate-system \
   --set postgres.readWriteConnectionStringSecretRef.name=substrate-postgres-readwrite \
   --set postgres.ownerConnectionStringSecretRef.name=substrate-postgres-owner \
@@ -71,7 +71,7 @@ allow. New installs should set `atelet.enabled=false` and install the
 ## Render manifests without applying
 
 ```bash
-helm template substrate ./charts/substrate
+helm template substrate ./kagent-charts/substrate
 ```
 
 On OpenShift the chart leaves pod UIDs and fsGroups for the SCC to assign. It

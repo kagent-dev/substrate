@@ -19,18 +19,18 @@
 #
 # controller-gen emits a YAML file with a fixed `roleName=` value. We post-
 # process that file to swap the static name for the chart's fullname helper,
-# matching the convention used by every other resource in charts/substrate/.
+# matching the convention used by every other resource in kagent-charts/substrate/.
 #
 # Invoked via `go generate ./cmd/atecontroller/internal/controllers/...`.
 set -o errexit -o nounset -o pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="${ROOT}/charts/substrate/templates/role.yaml"
+OUT="${ROOT}/kagent-charts/substrate/templates/role.yaml"
 
 bash "${ROOT}/hack/run-tool.sh" controller-gen \
   "rbac:headerFile=${ROOT}/hack/boilerplate/sh.txt,roleName=ate-controller" \
   paths="${ROOT}/cmd/atecontroller/internal/controllers/..." \
-  "output:rbac:artifacts:config=${ROOT}/charts/substrate/templates/"
+  "output:rbac:artifacts:config=${ROOT}/kagent-charts/substrate/templates/"
 
 # Templatize the controller's names and namespace for each Helm release.
 sed -i \

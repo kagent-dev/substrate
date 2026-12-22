@@ -28,7 +28,7 @@ import (
 )
 
 func TestHelmControllerInstallation(t *testing.T) {
-	out, err := exec.CommandContext(t.Context(), "helm", "template", "certificates", "../../charts/substrate-podcert", "-n", "certificate-system", "--set", "global.imageRegistry=mirror.example", "--set", "image.tag=test", "--set", "postgresClientNamespace=application-system", "--set", "postgresClientServiceAccount=application-api").CombinedOutput()
+	out, err := exec.CommandContext(t.Context(), "helm", "template", "certificates", "../../kagent-charts/substrate-podcert", "-n", "certificate-system", "--set", "global.imageRegistry=mirror.example", "--set", "image.tag=test", "--set", "postgresClientNamespace=application-system", "--set", "postgresClientServiceAccount=application-api").CombinedOutput()
 	if err != nil {
 		t.Fatalf("render: %v\n%s", err, out)
 	}
@@ -90,7 +90,7 @@ func TestHelmControllerInstallation(t *testing.T) {
 }
 
 func TestApplicationChartDoesNotInstallCertificateController(t *testing.T) {
-	out, err := exec.CommandContext(t.Context(), "helm", "template", "substrate", "../../charts/substrate").CombinedOutput()
+	out, err := exec.CommandContext(t.Context(), "helm", "template", "substrate", "../../kagent-charts/substrate").CombinedOutput()
 	if err != nil {
 		t.Fatalf("render: %v\n%s", err, out)
 	}
@@ -117,7 +117,7 @@ func TestHelmControllerResources(t *testing.T) {
 		{"overrides", "100m", "128Mi", "1", "512Mi", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			args := []string{"template", "substrate-podcert", "../../charts/substrate-podcert"}
+			args := []string{"template", "substrate-podcert", "../../kagent-charts/substrate-podcert"}
 			if tc.override {
 				args = append(args, "--set", "resources.requests.cpu="+tc.requestCPU, "--set", "resources.requests.memory="+tc.requestMemory,
 					"--set", "resources.limits.cpu="+tc.limitCPU, "--set", "resources.limits.memory="+tc.limitMemory)

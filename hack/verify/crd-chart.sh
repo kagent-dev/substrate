@@ -20,7 +20,7 @@ ROOT="$(git rev-parse --show-toplevel)"
 cd "${ROOT}"
 
 GENERATED_DIR="manifests/ate-install/generated"
-CHART_TEMPLATES_DIR="charts/substrate-crds/templates"
+CHART_TEMPLATES_DIR="kagent-charts/substrate-crds/templates"
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_DIR}"' EXIT
@@ -40,10 +40,10 @@ for file in "${TMP_DIR}/generated/"*.yaml; do
 done
 
 if ! diff -ruN "${TMP_DIR}/generated" "${TMP_DIR}/chart" >/dev/null 2>&1; then
-  echo "charts/substrate-crds/templates is out of sync with ${GENERATED_DIR}" >&2
-  echo "Copy updated CRDs into charts/substrate-crds/templates." >&2
+  echo "kagent-charts/substrate-crds/templates is out of sync with ${GENERATED_DIR}" >&2
+  echo "Copy updated CRDs into kagent-charts/substrate-crds/templates." >&2
   diff -ruN "${TMP_DIR}/generated" "${TMP_DIR}/chart" | head -80 >&2 || true
   exit 1
 fi
 
-echo "charts/substrate-crds/templates matches generated CRDs."
+echo "kagent-charts/substrate-crds/templates matches generated CRDs."

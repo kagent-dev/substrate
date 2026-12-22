@@ -32,7 +32,7 @@ charts=(substrate-crds substrate substrate-podcert substrate-atelet)
 
 # Package the complete set before writing to the registry.
 for chart in "${charts[@]}"; do
-  helm package "${ROOT}/charts/${chart}" --destination "${package_dir}" \
+  helm package "${ROOT}/kagent-charts/${chart}" --destination "${package_dir}" \
     --version "${version}" --app-version "${VERSION}"
 done
 
