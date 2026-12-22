@@ -75,6 +75,16 @@ they don't count toward this requirement.
   the file with `git checkout -- <path>`. A test that still passes with the
   block reverted is checking something else. Record each revert and the
   failing test in the PR body. Don't commit a revert.
+- **Assert only what the fork changes.** Upstream can rename, add or reorder
+  anything outside the block, so a test that pins it fails on a sync that kept
+  every block intact. Find what you check by the property the fork sets, not
+  by upstream names: scan `manifests/` for every `ECC_CURVE` rather than one
+  Deployment's container, and select a key by its ID rather than by position.
+  Then require at least one match, so a deleted block still fails. Avoid exact
+  counts, error text, exit codes, file lists and call structure that upstream
+  owns, and leave upstream-owned settings that sit near the block (such as an
+  encoding or a sibling socket) unchecked. If you keep an upstream behavior as
+  a control, label it as one in the test and the README.
 - **Map it.** Add a row to the scenario table in `kagente2e/README.md`. If no
   test can isolate a block, for example because an E2E test can't tell its
   behavior apart from upstream's, list it under Gaps with the reason. An
@@ -84,7 +94,8 @@ During a sync, run `go -C kagente2e test -count=1 ./...` after the merge
 and before committing. `-count=1` matters: Go's test cache does not track the
 manifests and source files outside the module that the tests read. `helm-e2e` runs the E2E suites on the sync PR. A failure in
 either means a block survived the merge but stopped working: fix the block,
-not the test.
+not the test. The exception is a test that pinned an upstream detail; make it
+assert only the fork's change instead.
 
 ## Checking
 
