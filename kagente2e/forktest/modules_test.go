@@ -135,6 +135,121 @@ func TestE2EModules(t *testing.T) {
 	}
 }
 
+// TestRunE2EPackages covers which packages hack/fork/run-e2e.sh runs with the
+// --e2e flags when none are named.
+//
+//	Scenario: only suites that call forktest.Main get the --e2e flags
+//	  Given suite packages whose TestMain calls forktest.Main, on one line or several
+//	  And a cluster-free package whose tests use another forktest helper and
+//	    mention forktest.Main only in a comment
+//	  When run-e2e.sh runs the module
+//	  Then it runs the suite and leaves the cluster-free package out
+//
+//	Scenario: no package calls forktest.Main
+//	  Given only the cluster-free package
+//	  When run-e2e.sh runs the module
+//	  Then it exits non-zero and says no package calls forktest.Main
+func TestRunE2EPackages(t *testing.T) {
+	root, err := RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile(filepath.Join(root, "hack", "fork", "run-e2e.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const fakeForktest = `package forktest
+
+import (
+	"flag"
+	"os"
+	"testing"
+)
+
+func Main(m *testing.M) {
+	flag.Bool("e2e", false, "")
+	flag.String("kube-context", "", "")
+	flag.Parse()
+	os.Exit(m.Run())
+}
+
+func Helper() {}
+`
+	suite := map[string]string{
+		"suite/testmain_test.go": "package suite\n\nimport (\n\t\"testing\"\n\n\t\"go.ate.dev/substrate/kagente2e/forktest\"\n)\n\nfunc TestMain(m *testing.M) { forktest.Main(m) }\n",
+		"suite/suite_test.go":    "package suite\n\nimport \"testing\"\n\nfunc TestSuite(t *testing.T) {}\n",
+		"setup/setup_test.go":    "package setup\n\nimport (\n\t\"testing\"\n\n\t\"go.ate.dev/substrate/kagente2e/forktest\"\n)\n\nfunc TestMain(m *testing.M) {\n\tforktest.Main(m)\n}\n\nfunc TestSetup(t *testing.T) {}\n",
+	}
+	noCluster := map[string]string{
+		"nocluster/nocluster_test.go": "// Package nocluster never calls forktest.Main(m).\npackage nocluster\n\nimport (\n\t\"testing\"\n\n\t\"go.ate.dev/substrate/kagente2e/forktest\"\n)\n\nfunc TestNoCluster(t *testing.T) { forktest.Helper() }\n",
+	}
+
+	for _, tc := range []struct {
+		name     string
+		packages []map[string]string
+		wantRun  []string
+		wantSkip []string
+		wantErr  string
+	}{
+		{
+			name:     "only suites that call forktest.Main get the --e2e flags",
+			packages: []map[string]string{suite, noCluster},
+			wantRun:  []string{"TestSuite", "TestSetup"},
+			wantSkip: []string{"TestNoCluster"},
+		},
+		{
+			name:     "no package calls forktest.Main",
+			packages: []map[string]string{noCluster},
+			wantErr:  "no package in kagente2e calls forktest.Main",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			writeFile(t, filepath.Join(repo, "hack", "fork", "run-e2e.sh"), string(script), 0o755)
+			module := filepath.Join(repo, "kagente2e")
+			writeFile(t, filepath.Join(module, "go.mod"), "module go.ate.dev/substrate/kagente2e\n\ngo 1.24\n", 0o644)
+			writeFile(t, filepath.Join(module, "forktest", "forktest.go"), fakeForktest, 0o644)
+			for _, files := range tc.packages {
+				for name, content := range files {
+					writeFile(t, filepath.Join(module, name), content, 0o644)
+				}
+			}
+			if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
+				t.Fatalf("git init: %v\n%s", err, out)
+			}
+
+			cmd := exec.Command(filepath.Join(repo, "hack", "fork", "run-e2e.sh"), "kagente2e")
+			cmd.Dir = repo
+			cmd.Env = append(os.Environ(), "CI=", "E2E_JUNIT_FILE=", "GOFLAGS=", "GOWORK=off", "GOTOOLCHAIN=local")
+			out, err := cmd.CombinedOutput()
+
+			if tc.wantErr != "" {
+				if err == nil {
+					t.Fatalf("run-e2e.sh succeeded, want an error containing %q\n%s", tc.wantErr, out)
+				}
+				if !strings.Contains(string(out), tc.wantErr) {
+					t.Errorf("run-e2e.sh output does not contain %q\n%s", tc.wantErr, out)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("run-e2e.sh: %v\n%s", err, out)
+			}
+			for _, name := range tc.wantRun {
+				if !strings.Contains(string(out), "--- PASS: "+name) {
+					t.Errorf("run-e2e.sh did not run %s\n%s", name, out)
+				}
+			}
+			for _, name := range tc.wantSkip {
+				if strings.Contains(string(out), name) {
+					t.Errorf("run-e2e.sh ran %s, which does not call forktest.Main\n%s", name, out)
+				}
+			}
+		})
+	}
+}
+
 func writeFile(t *testing.T, path, content string, mode os.FileMode) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

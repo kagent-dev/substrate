@@ -35,7 +35,7 @@ doc comment names the block.
 
 | Package | Needs a cluster | What it covers |
 |---|---|---|
-| `forktest` | no | the harness the suites share, and the CI module discovery in `hack/fork/e2e-modules.sh` |
+| `forktest` | no | the harness the suites share, and the CI module discovery in `hack/fork/e2e-modules.sh` and the package selection in `hack/fork/run-e2e.sh` |
 | `contract` | no | `internal/` packages called in process: localca, localjwtauthority, credbundle, podidentity; the podCertificate key type in `manifests/` |
 | `identity` | yes | installed CA pools, the actor JWT pool and IdP JWKS, worker pod certificates, injected actor JWTs, podidentity leaves |
 | `workers` | yes | a suspended or deleted actor frees its worker |
@@ -72,7 +72,9 @@ Each scenario is written in Given/When/Then form in its test's doc comment.
 `forktest/TestE2EModules` checks the harness rather than a block. CI finds
 the suites with `hack/fork/e2e-modules.sh`, and that script must fail, not
 return an empty list, when a module is missing or malformed. Otherwise CI
-would pass without running any fork test.
+would pass without running any fork test. `forktest/TestRunE2EPackages`
+checks that `run-e2e.sh` passes the `--e2e` flags only to suites that call
+`forktest.Main`.
 
 ## Known defect: actors can't run with an insecure atelet
 
@@ -134,8 +136,9 @@ E2E_ATENET_DATAPLANE=agentgateway hack/fork/run-e2e.sh kagente2e -v -args --no-c
 hack/fork/run-e2e.sh kagente2e ./workers -v -run TestWorkerRelease
 ```
 
-By default `hack/fork/run-e2e.sh` runs every package whose tests import
-`forktest`. `insecure` skips itself there. It needs its own install, which
+By default `hack/fork/run-e2e.sh` runs every package whose tests call
+`forktest.Main`, which defines the `--e2e` flags. Tests that only use other
+`forktest` helpers, such as `contract`, are left out. `insecure` skips itself there. It needs its own install, which
 `kagent-insecure-e2e.yaml` runs every night and on demand:
 
 ```sh

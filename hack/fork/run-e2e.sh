@@ -20,8 +20,9 @@
 # Usage: hack/fork/run-e2e.sh <module-dir> [packages...] [go-test-flags] [-args [e2e-flags]]
 #
 # <module-dir> is one of the directories hack/fork/e2e-modules.sh prints.
-# Packages default to every package whose tests import
-# go.ate.dev/substrate/kagente2e/forktest: the suites that need a cluster.
+# Packages default to every package whose tests call forktest.Main: the
+# suites that need a cluster and accept the --e2e flags. Tests that only use
+# other forktest helpers are left out.
 # Suites that need a different install skip themselves. Tests that need no
 # cluster run without this script: `go -C <module-dir> test ./...`.
 
@@ -51,12 +52,14 @@ while [[ "$#" -gt 0 && "$1" == ./* ]]; do
 	shift
 done
 if [[ "${#packages[@]}" -eq 0 ]]; then
-	while IFS= read -r pkg; do
-		packages+=("${pkg}")
-	done < <(go list -f '{{.ImportPath}} {{join .TestImports " "}} {{join .XTestImports " "}}' ./... |
-		awk '/ go\.ate\.dev\/substrate\/kagente2e\/forktest( |$)/ {print $1}')
+	while read -r pkg dir files; do
+		read -ra test_files <<<"${files}"
+		if [[ "${#test_files[@]}" -gt 0 ]] && (cd "${dir}" && grep -qE '^[[:space:]]*(func TestMain\(.*\{[[:space:]]*)?forktest\.Main\(' "${test_files[@]}"); then
+			packages+=("${pkg}")
+		fi
+	done < <(go list -f '{{.ImportPath}} {{.Dir}} {{join .TestGoFiles " "}} {{join .XTestGoFiles " "}}' ./...)
 	if [[ "${#packages[@]}" -eq 0 ]]; then
-		echo "hack/fork/run-e2e.sh: no package in ${MODULE} imports forktest in its tests" >&2
+		echo "hack/fork/run-e2e.sh: no package in ${MODULE} calls forktest.Main in its tests" >&2
 		exit 1
 	fi
 fi
