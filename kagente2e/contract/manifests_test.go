@@ -277,22 +277,27 @@ func TestPostgresPostQuantumKeyExchange(t *testing.T) {
 // Envoy config.
 //
 //	Scenario: egress reaches origins over TLS 1.3
-//	  Given every Envoy UpstreamTlsContext under manifests/
-//	  Then its maximum TLS version is TLSv1_3
+//	  Given every Envoy cluster under manifests/ whose transport_socket is an
+//	    UpstreamTlsContext
+//	  Then that context's maximum TLS version is TLSv1_3
 //	  And there is at least one
 //
-// Contexts are found by type, not by cluster or ConfigMap name, so an
-// upstream rename or a new TLS cluster is still checked.
+// Clusters are found by their transport socket, not by cluster or ConfigMap
+// name, so an upstream rename or a new TLS cluster is still checked. Sockets
+// under transport_socket_matches are upstream's and are not checked.
 func TestEgressUpstreamTLS13(t *testing.T) {
+	upstreamTLS := func(m map[string]any) map[string]any {
+		return child(child(m, "transport_socket"), "typed_config")
+	}
 	contexts := manifestNodes(t, func(m map[string]any) bool {
-		return strings.HasSuffix(str(m, "@type"), ".UpstreamTlsContext")
+		return strings.HasSuffix(str(upstreamTLS(m), "@type"), ".UpstreamTlsContext")
 	})
 	if len(contexts) == 0 {
-		t.Fatal("manifests/ has no Envoy UpstreamTlsContext")
+		t.Fatal("manifests/ has no cluster with an UpstreamTlsContext transport socket")
 	}
 	for _, c := range contexts {
-		if got := str(child(child(c.node, "common_tls_context"), "tls_params"), "tls_maximum_protocol_version"); got != "TLSv1_3" {
-			t.Errorf("%s: an UpstreamTlsContext allows TLS up to %q, want TLSv1_3", c.rel, got)
+		if got := str(child(child(upstreamTLS(c.node), "common_tls_context"), "tls_params"), "tls_maximum_protocol_version"); got != "TLSv1_3" {
+			t.Errorf("%s: cluster %q allows upstream TLS up to %q, want TLSv1_3", c.rel, str(c.node, "name"), got)
 		}
 	}
 }
