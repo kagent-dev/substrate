@@ -16,7 +16,7 @@
 
 # Render the Substrate Helm charts into manifests/ate-install/ (mTLS-mode
 # install) — the canonical kubectl-apply install path. The chart at
-# charts/substrate/ and charts/substrate-podcert/ define the rendered resources.
+# kagent-charts/substrate/ and kagent-charts/substrate-podcert/ define the rendered resources.
 #
 # Usage:
 #   hack/render-manifests.sh            # write into manifests/ate-install/
@@ -26,7 +26,7 @@ set -o errexit -o nounset -o pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR="${ROOT}/manifests/ate-install"
-CHART_DIR="${ROOT}/charts/substrate"
+CHART_DIR="${ROOT}/kagent-charts/substrate"
 CHECK_MODE="false"
 PRESERVED_FILES=(
   ate-api-server.yaml
@@ -68,7 +68,7 @@ helm template substrate "${CHART_DIR}" \
   --set image.repository=substrate/cmd \
   --set image.tag="<none>" \
   > "${TMP_DIR}/all.yaml"
-helm template substrate-podcert "${ROOT}/charts/substrate-podcert" \
+helm template substrate-podcert "${ROOT}/kagent-charts/substrate-podcert" \
   --namespace podcertificate-controller-system \
   --set createNamespace=true \
   --set image.registry=ko://go.ate.dev \
@@ -116,7 +116,7 @@ for src, docs in docs_by_source.items():
         "#  See the License for the specific language governing permissions and\n"
         "#  limitations under the License.\n"
         "\n"
-        f"# DO NOT EDIT — generated from charts/{chart} by hack/render-manifests.sh.\n"
+        f"# DO NOT EDIT — generated from kagent-charts/{chart} by hack/render-manifests.sh.\n"
         "# Run `hack/render-manifests.sh` to regenerate.\n"
         "\n"
     )

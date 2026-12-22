@@ -21,7 +21,7 @@ kubectl create namespace ate-system
 kubectl create secret generic rustfs-credentials -n ate-system \
   --from-literal=AWS_ACCESS_KEY_ID=rustfsadmin \
   --from-literal=AWS_SECRET_ACCESS_KEY=rustfsadmin
-helm upgrade --install substrate-atelet ./charts/substrate-atelet \
+helm upgrade --install substrate-atelet ./kagent-charts/substrate-atelet \
   --namespace ate-system \
   -f values.yaml \
   --set objectStore.endpoint=http://rustfs.ate-system.svc:9000 \
@@ -29,7 +29,7 @@ helm upgrade --install substrate-atelet ./charts/substrate-atelet \
   --set objectStore.pathStyle=true \
   --set objectStore.credentialsSecret=rustfs-credentials \
   --wait
-helm upgrade --install substrate ./charts/substrate \
+helm upgrade --install substrate ./kagent-charts/substrate \
   --namespace ate-system \
   -f values.yaml --set atelet.enabled=false
 ```

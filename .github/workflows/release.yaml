@@ -185,7 +185,7 @@ jobs:
       with:
         version: v3.18.4
     - name: Publish charts
-      run: .github/scripts/release/publish-charts.sh
+      run: .github/scripts/release/kagent-publish-charts.sh
   draft:
     needs: [images, charts]
     # Repositories that publish artifacts must finish those jobs before drafting.

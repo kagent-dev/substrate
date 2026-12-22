@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package charts embeds the Helm charts so kubectl ate install needs no
+// Package kagentcharts embeds the Helm charts so kubectl ate install needs no
 // checkout or chart registry.
-package charts
+package kagentcharts
 
 import "embed"
 

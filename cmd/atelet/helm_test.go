@@ -60,7 +60,7 @@ providers: []`
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out, err := exec.CommandContext(t.Context(), "helm", "template", "substrate", "../../charts/substrate",
+			out, err := exec.CommandContext(t.Context(), "helm", "template", "substrate", "../../kagent-charts/substrate",
 				"--show-only", "templates/atelet.yaml",
 				"--set-string", "atelet.imageCredentialProviderConfig="+tc.config,
 				"--set-string", "atelet.imageCredentialProviderConfigYAML="+tc.configYAML,
@@ -155,7 +155,7 @@ func TestHelmSandboxAssetStorage(t *testing.T) {
 		{name: "gcs", backend: "gcs"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			args := []string{"template", "substrate", "../../charts/substrate", "--show-only", "templates/atelet.yaml",
+			args := []string{"template", "substrate", "../../kagent-charts/substrate", "--show-only", "templates/atelet.yaml",
 				"--set", "atelet.storageBackend=" + tc.backend,
 				"--set", "objectStorePlugin.extraEnv[0].name=AWS_REGION",
 				"--set", "objectStorePlugin.extraEnv[0].value=us-west-2"}
@@ -214,7 +214,7 @@ func TestHelmSandboxAssetStorage(t *testing.T) {
 }
 
 func TestHelmGVisorSandboxConfigMatchesManifest(t *testing.T) {
-	out, err := exec.CommandContext(t.Context(), "helm", "template", "substrate", "../../charts/substrate",
+	out, err := exec.CommandContext(t.Context(), "helm", "template", "substrate", "../../kagent-charts/substrate",
 		"--show-only", "templates/sandboxconfig-gvisor.yaml").CombinedOutput()
 	if err != nil {
 		t.Fatalf("render: %v\n%s", err, out)
@@ -303,9 +303,9 @@ func TestHelmAteletChartMatchesSubstrateChart(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			want := helmTemplate(t, slices.Concat([]string{tc.release, "../../charts/substrate", "-n", tc.namespace,
+			want := helmTemplate(t, slices.Concat([]string{tc.release, "../../kagent-charts/substrate", "-n", tc.namespace,
 				"--show-only", "templates/atelet.yaml"}, tc.shared, tc.substrate)...)
-			got := helmTemplate(t, slices.Concat([]string{"atelet", "../../charts/substrate-atelet", "-n", tc.namespace,
+			got := helmTemplate(t, slices.Concat([]string{"atelet", "../../kagent-charts/substrate-atelet", "-n", tc.namespace,
 				"--set", "substrateReleaseName=" + tc.release}, tc.shared, tc.atelet)...)
 			if diff := cmp.Diff(want, got); diff != "" {
 				t.Errorf("substrate-atelet renders a different atelet than the substrate chart (-substrate +substrate-atelet):\n%s", diff)
@@ -315,7 +315,7 @@ func TestHelmAteletChartMatchesSubstrateChart(t *testing.T) {
 }
 
 func TestHelmAteletOptOut(t *testing.T) {
-	for _, obj := range helmTemplate(t, "substrate", "../../charts/substrate", "--set", "atelet.enabled=false") {
+	for _, obj := range helmTemplate(t, "substrate", "../../kagent-charts/substrate", "--set", "atelet.enabled=false") {
 		kind, name := obj.GetKind(), obj.GetName()
 		// The NetworkPolicy still guards an atelet installed by substrate-atelet.
 		if kind == "DaemonSet" || kind == "PriorityClass" ||

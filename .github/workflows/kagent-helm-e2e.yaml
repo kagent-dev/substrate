@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-name: helm-e2e
+name: kagent-helm-e2e
 on:
   pull_request:
   push:
@@ -92,7 +92,7 @@ jobs:
               --platform linux/amd64 "./cmd/${component}"
         done
     - name: Install Agent Substrate with kubectl ate
-      run: .github/scripts/helm-e2e/install.sh
+      run: .github/scripts/kagent-helm-e2e/install.sh
     - name: Enable NFS
       run: |
         sudo modprobe nfs || true
