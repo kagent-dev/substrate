@@ -1,0 +1,135 @@
+# Copyright 2026 The Agent Substrate Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+suite: Egress gateway catalog database access
+templates:
+- ate-system-networkpolicies.yaml
+- atenet-egress.yaml
+- ate-controller.yaml
+release:
+  name: substrate
+  namespace: ate-system
+tests:
+- it: admits only the API server to the bundled PostgreSQL by default
+  template: ate-system-networkpolicies.yaml
+  documentSelector:
+    path: metadata.name
+    value: postgres
+  asserts:
+  - equal:
+      path: spec.ingress[0].from
+      value:
+      - podSelector:
+          matchLabels:
+            app: ate-api-server
+
+- it: also admits the egress gateway when it keeps a catalog
+  set:
+    atenetEgress.catalog.enabled: true
+  template: ate-system-networkpolicies.yaml
+  documentSelector:
+    path: metadata.name
+    value: postgres
+  asserts:
+  - equal:
+      path: spec.ingress[0].from
+      value:
+      - podSelector:
+          matchLabels:
+            app: ate-api-server
+      - podSelector:
+          matchLabels:
+            app: atenet-egress
+
+- it: gives the gateway its login certificate with the other database certificates
+  set:
+    atenetEgress.catalog.enabled: true
+    postgres.clientCertificates.enabled: true
+  template: atenet-egress.yaml
+  documentSelector:
+    path: kind
+    value: Deployment
+  asserts:
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: postgres
+        projected:
+          sources:
+          - podCertificate:
+              signerName: postgres.podcert.ate.dev/identity
+              keyType: ECDSAP256
+              credentialBundlePath: agentgateway_user.pem
+              userAnnotations:
+                postgres.podcert.ate.dev/username: agentgateway_user
+
+- it: projects no certificate when the connection strings use none
+  set:
+    atenetEgress.catalog.enabled: true
+    postgres.clientCertificates.enabled: false
+  template: atenet-egress.yaml
+  documentSelector:
+    path: kind
+    value: Deployment
+  asserts:
+  - notContains:
+      path: spec.template.spec.volumes
+      content:
+        name: postgres
+        projected:
+          sources:
+          - podCertificate:
+              signerName: postgres.podcert.ate.dev/identity
+              keyType: ECDSAP256
+              credentialBundlePath: agentgateway_user.pem
+              userAnnotations:
+                postgres.podcert.ate.dev/username: agentgateway_user
+
+- it: has the sandbox DNS relay answer for the catalog's names
+  set:
+    atenetEgress.catalog.enabled: true
+  template: ate-controller.yaml
+  documentSelector:
+    path: kind
+    value: Deployment
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].args
+      content: --worker-extra-arg=--dns-static-hosts=llm.internal,mcp.internal
+
+- it: requires the client's pod identity on the config API
+  set:
+    atenetEgress.catalog.enabled: true
+    atenetEgress.catalog.apiClients.namespace: team
+    atenetEgress.catalog.apiClients.serviceAccount: operator
+  template: atenet-egress.yaml
+  documentSelector:
+    path: kind
+    value: ConfigMap
+  asserts:
+  - matchRegex:
+      path: data["config.yaml"]
+      pattern: 'port: 15010\n\s+protocol: HTTPS\n\s+tls:\n\s+cert: \S+\n\s+key: \S+\n\s+root: /run/podidentity.podcert.ate.dev/trust-bundle.pem'
+  - matchRegex:
+      path: data["config.yaml"]
+      pattern: 'source.spiffeId == "spiffe://cluster.local/ns/team/sa/operator"'
+
+- it: refuses an API client without a service account
+  set:
+    atenetEgress.catalog.enabled: true
+    atenetEgress.catalog.apiClients.serviceAccount: ""
+  template: atenet-egress.yaml
+  asserts:
+  - failedTemplate:
+      errorPattern: apiClients.serviceAccount is required

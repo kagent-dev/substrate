@@ -52,6 +52,8 @@ const (
 	readWriteKey    = "readWriteConnectionString"
 	ownerSecret     = "substrate-postgres-owner"
 	ownerKey        = "ownerConnectionString"
+	gatewaySecret   = "agentgateway-postgres"
+	gatewayKey      = "connectionString"
 )
 
 // applyPostgres applies manifests/ate-install/kind/postgres and waits for it.
@@ -155,20 +157,22 @@ func waitStatefulSetReady(ctx context.Context, kc kubernetes.Interface, namespac
 	return nil
 }
 
-// setupDatabase creates the Substrate schema and roles, then the connection
-// Secrets the substrate chart reads. Both are idempotent.
+// setupDatabase creates the schemas and logins of Substrate and of the egress
+// gateway's catalog, then the connection Secrets the substrate chart reads.
+// Both are idempotent.
 func (in *Installer) setupDatabase(ctx context.Context, _ func(string)) (string, error) {
 	cmd := append([]string{
 		"psql", "--no-psqlrc", "--set=ON_ERROR_STOP=1", "--single-transaction",
 		"--username=postgres", "--dbname=atepg",
 	}, postgressetup.DefaultConfig().PSQLArgs()...)
 	var stderr bytes.Buffer
-	if err := in.exec(ctx, SystemNamespace, postgresPod, "postgres", cmd, strings.NewReader(postgressetup.SQL()), io.Discard, &stderr); err != nil {
+	if err := in.exec(ctx, SystemNamespace, postgresPod, "postgres", cmd, strings.NewReader(postgressetup.SQL()+"\n"+postgressetup.GatewayCatalogSQL()), io.Discard, &stderr); err != nil {
 		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 
 	var created []string
-	for _, s := range bundledConnectionSecrets() {
+	secrets := bundledConnectionSecrets()
+	for _, s := range secrets {
 		ok, err := createIfAbsent(ctx, in.kube, s)
 		if err != nil {
 			return "", err
@@ -177,11 +181,12 @@ func (in *Installer) setupDatabase(ctx context.Context, _ func(string)) (string,
 			created = append(created, s.Name)
 		}
 	}
-	return "schema ready; " + createdSummary(created, 2), nil
+	return "schema ready; " + createdSummary(created, len(secrets)), nil
 }
 
 // bundledConnectionSecrets connect with pod certificates, which
-// postgres.clientCertificates.enabled projects into ate-api-server.
+// postgres.clientCertificates.enabled projects into ate-api-server and the
+// egress gateway.
 func bundledConnectionSecrets() []*corev1.Secret {
 	const tls = "sslmode=verify-full&sslrootcert=/run/servicedns.podcert.ate.dev/trust-bundle.pem"
 	conn := func(user string) string {
@@ -197,6 +202,10 @@ func bundledConnectionSecrets() []*corev1.Secret {
 			ObjectMeta: metav1.ObjectMeta{Namespace: SystemNamespace, Name: ownerSecret},
 			StringData: map[string]string{ownerKey: conn(postgressetup.OwnerUser)},
 		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Namespace: SystemNamespace, Name: gatewaySecret},
+			StringData: map[string]string{gatewayKey: conn(postgressetup.GatewayCatalogUser)},
+		},
 	}
 }
 
@@ -206,7 +215,7 @@ func (in *Installer) checkDatabaseSecrets(ctx context.Context, _ func(string)) (
 	for _, ref := range []struct{ name, key string }{{readWriteSecret, readWriteKey}, {ownerSecret, ownerKey}} {
 		s, err := in.kube.CoreV1().Secrets(SystemNamespace).Get(ctx, ref.name, metav1.GetOptions{})
 		if err != nil {
-			return "", fmt.Errorf("while reading secret %s/%s: %w; see charts/substrate/README.md for its format", SystemNamespace, ref.name, err)
+			return "", fmt.Errorf("while reading secret %s/%s: %w; see kagent-charts/substrate/README.md for its format", SystemNamespace, ref.name, err)
 		}
 		if len(s.Data[ref.key]) == 0 {
 			return "", fmt.Errorf("secret %s/%s has no %s key", SystemNamespace, ref.name, ref.key)

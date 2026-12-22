@@ -1,0 +1,383 @@
+# Copyright 2026 The Agent Substrate Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Default values for the substrate chart.
+#
+# The chart requires ClusterTrustBundle, ClusterTrustBundleProjection,
+# PodCertificateRequest, and the certificates.k8s.io/v1beta1 API.
+
+# Set to true to have the chart create the release namespace.
+# Off by default — most helm workflows expect the namespace to already exist
+# (helm install -n <ns> --create-namespace). Enable for the generated
+# manifests/ate-install/ install path (kubectl apply).
+createNamespace: false
+
+# Preview gates for the API server, controller (including its workers), and atelet.
+# ExternalVolumes is required for external volume APIs and mounts.
+# ActorIPv6 adds IPv6 to actor networks; required on IPv6-only clusters.
+preview: []
+
+postgres:
+  # Project database login certificates only when the connection strings use them.
+  clientCertificates:
+    enabled: false
+  # Read the read/write connection string from a pre-created Secret.
+  readWriteConnectionStringSecretRef:
+    name: substrate-postgres-readwrite
+    key: readWriteConnectionString
+  # Read the owner connection string from a pre-created Secret.
+  ownerConnectionStringSecretRef:
+    name: substrate-postgres-owner
+    key: ownerConnectionString
+  # Roles assumed on each connection. Use distinct roles for installs sharing a database.
+  readWriteRole: substrate_readwrite
+  ownerRole: substrate_owner
+  schema: substrate
+
+rustfs:
+  enabled: true
+  storageSize: 1Gi
+  bucket: ate-snapshots
+  accessKey: rustfsadmin
+  secretKey: rustfsadmin
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  # The Job that creates the snapshot bucket.
+  bucketInit:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  # Runs the RustFS pod and the bucket Job only on nodes that have these labels.
+  # On an existing install, the RustFS pod cannot start on a node that cannot
+  # attach its existing volume, for example a node in another zone.
+  nodeSelector: {}
+  serviceAccount:
+    annotations: {}
+    labels: {}
+
+# atelet daemonset overrides. Defaults use the in-cluster RustFS deployment for
+# snapshots. Set rustfs.enabled=false and override these fields when using
+# external storage.
+# extraArgs / extraEnv are appended verbatim for installer-specific knobs
+# (e.g. registry replacement for kind).
+atelet:
+  # Deprecated, and to be removed before 1.0: one upgrade of this release moves
+  # atelet and ate-api-server together, which the version skew policy does not
+  # allow. New installs should set false and install the substrate-atelet
+  # chart. See kagent-charts/substrate-atelet/README.md.
+  enabled: true
+  # Host paths for the node's kubelet credential provider. Set both to enable
+  # private registry authentication (GKE: /etc/srv/kubernetes/cri_auth_config.yaml
+  # and /home/kubernetes/bin). Leave empty on nodes without a provider, like Kind.
+  imageCredentialProviderConfig: ""
+  # The config itself, rendered into a ConfigMap, for nodes whose image owns
+  # the kubelet's copy (EKS) and for a provider environment that has to differ
+  # from the kubelet's. Set this or imageCredentialProviderConfig, not both;
+  # either one still needs the bin directory.
+  imageCredentialProviderConfigYAML: ""
+  imageCredentialProviderBinDir: ""
+  storageBackend: s3
+  # Restricts atelet to matching nodes. Every node that runs WorkerPool pods
+  # needs an atelet, so cover each pool's nodeSelector here.
+  nodeSelector: {}
+  extraArgs: []
+  extraEnv: []
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      cpu: "2"
+      memory: 1Gi
+  serviceAccount:
+    annotations: {}
+    labels: {}
+
+# Object storage credentials/settings for snapshot transfers and private sandbox assets.
+objectStorePlugin:
+  # Required for GCS: the Google service account the exchange impersonates
+  # for actor-scoped snapshot transfers. Unused by S3/RustFS.
+  transferServiceAccount: ""
+  extraEnv: []
+  control:
+    resources: {}
+  node:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+
+# Additional arguments appended to the ateapi defaults.
+ateApi:
+  # Cluster-wide snapshot URI. Empty uses gs://<rustfs.bucket>/ when RustFS is
+  # enabled (the S3 backend also uses gs:// URIs). Required for external storage
+  # unless the PerTemplateSnapshotLocation preview gate is enabled.
+  snapshotLocation: ""
+  logLevel: info
+  authorization:
+    # Empty defaults to the release's shared ate-client principal. Use explicit
+    # operator principals for shared installs; see docs/guides/authorization.md.
+    bootstrapOwners: []
+  # Defaults to the in-cluster IdP URL; set a stable issuer for external consumers.
+  actorJWTIssuer: ""
+  extraArgs: []
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "2"
+      memory: 1Gi
+  # Labels and annotations for the ServiceAccount. Every component with a
+  # ServiceAccount takes the same block. For object storage through workload
+  # identity, annotate both ateApi and atelet.
+  # Runs the pods only on nodes that have these labels.
+  nodeSelector: {}
+  serviceAccount:
+    annotations: {}
+    labels: {}
+
+ateIdpServer:
+  resources: {}
+  # Runs the pods only on nodes that have these labels.
+  nodeSelector: {}
+  serviceAccount:
+    annotations: {}
+    labels: {}
+
+# The ate-client ServiceAccount that kubectl ate and demos use.
+ateClient:
+  serviceAccount:
+    annotations: {}
+    labels: {}
+
+ateController:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+  # Runs the pods only on nodes that have these labels.
+  nodeSelector: {}
+  serviceAccount:
+    annotations: {}
+    labels: {}
+  # Arguments appended verbatim to every worker container, after the ones the
+  # controller sets, so a repeated flag overrides the controller's value. A
+  # flag the worker image does not know stops the worker from starting.
+  workerExtraArgs: []
+
+atenetRouter:
+  requestParking:
+    # Maximum time to wait for a suspended actor to become routable.
+    budget: "60s"
+  # Timeout for each Substrate ingress API call, including actor resolution.
+  requestTimeout: "60s"
+  # mTLS client identities allowed to reach actors. Empty denies all ingress.
+  ingressAllowedSPIFFEIDs: []
+  agentgateway:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: "2"
+        memory: 1Gi
+  # Runs the pods only on nodes that have these labels.
+  nodeSelector: {}
+  serviceAccount:
+    annotations: {}
+    labels: {}
+
+atenetEgress:
+  # POC: the egress gateway keeps a catalog of models and MCP servers in
+  # PostgreSQL, serves it to sandboxes at http://llm.internal and
+  # http://mcp.internal/<entry>/mcp, and takes changes on its config API
+  # (Service port config-api, 15000).
+  catalog:
+    enabled: false
+    # Secret key with the PostgreSQL connection string for the gateway's login.
+    # postgres.clientCertificates.enabled also projects a certificate for
+    # agentgateway_user into the gateway.
+    connectionStringSecretRef:
+      name: agentgateway-postgres
+      key: connectionString
+    # Optional Secret with provider and MCP server credentials. Each key
+    # becomes an environment variable in the gateway, for "$NAME" in a stored
+    # model's apiKey, and a file under /run/catalog-secrets, for {file: ...}
+    # in a stored MCP target. Keys must be valid environment variable names.
+    credentialsSecret: ""
+    # The one client allowed to call the config API. It must present its
+    # service account's pod identity certificate over mTLS. A NetworkPolicy
+    # also keeps out pods without these labels.
+    apiClients:
+      namespace: kagent
+      serviceAccount: kagent-controller
+      podLabels:
+        app.kubernetes.io/name: kagent
+        app.kubernetes.io/component: controller
+  # Credential providers you deploy, added after the bundled k8s.io provider
+  # when credentialProvider.enabled. name is the host of the ate-secret:// URIs
+  # the provider serves, and address is the host:port the gateway dials over
+  # mTLS. The provider's serving certificate must chain to the servicedns CA
+  # and name the address host. Optional cacheTtl sets how long the gateway
+  # reuses a fetched credential, 5m by default. A grant the provider revokes
+  # keeps working until then. 0s sends every request to the provider.
+  extraCredentialProviders: []
+  # - name: vault.example.com
+  #   address: vault-provider.vault.svc:50051
+  #   cacheTtl: 30s
+  # A ConfigMap key in the release namespace with a PEM bundle that replaces
+  # the roots the gateway trusts for HTTPS origins. The bundle replaces the
+  # public roots, so add them to it if origins need them. Origins that match
+  # serviceDNSHostname do not use it. A change to the
+  # ConfigMap reloads without a restart. Empty keeps the roots of the image.
+  # The same value as agent-substrate/substrate's chart. The pod does not
+  # start while the ConfigMap is missing.
+  upstreamCABundle:
+    configMap: ""
+    key: ca.crt
+  # PEM CA certificates the gateway trusts for token exchange endpoints, in
+  # addition to the roots of the image. They come from a ClusterTrustBundle,
+  # from a ConfigMap key in the release namespace, or from both. The pod
+  # starts without the ClusterTrustBundle. It does not start while the
+  # ConfigMap or key is missing. The gateway reads the certificates at
+  # startup, so restart atenet-egress after creating or updating either
+  # source. Every agentgateway connection that uses the system roots trusts
+  # these certificates. HTTPS origins do not. Empty names turn it off.
+  tokenExchangeCABundle:
+    clusterTrustBundle: atenet-token-exchange-ca
+    configMap: ""
+    key: ca.crt
+  # The gateway verifies HTTPS origins that match this hostname against the
+  # servicedns CA instead of the public roots or upstreamCABundle. Set it to
+  # the hostname of the Services that serve servicedns certificates, such as
+  # *.<namespace>.svc. A matching Service with a certificate from another CA
+  # stops verifying. Empty turns it off.
+  serviceDNSHostname: "*.kagent.svc"
+  agentgateway:
+    logLevel: info
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: "2"
+        memory: 1Gi
+  # Runs the pods only on nodes that have these labels.
+  nodeSelector: {}
+  serviceAccount:
+    annotations: {}
+    labels: {}
+
+# Kubernetes Secret provider and AGW HTTP/HTTPS credential injection.
+# Includes get-only Secret RBAC. HTTPS requires egress-mitm-ca-pool and actor trust.
+credentialProvider:
+  # Deploy the Kubernetes Secret provider and route k8s.io credential URIs to it.
+  enabled: true
+  namespacePolicies: []
+  # - atespace: team-a
+  #   allowedNamespaces: [team-a-secrets]
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  # Runs the pods only on nodes that have these labels.
+  nodeSelector: {}
+  serviceAccount:
+    annotations: {}
+    labels: {}
+
+# Name of a ConfigMap in the release namespace that supplies per-environment
+# overrides for ate-api-server (ATE_API_POSTGRES_READ_WRITE_CONNECTION_STRING, ...).
+# Mounted via envFrom with optional=true. Created by the chart from these values.
+ateApiServerEnvVarsConfigMap: ate-api-server-envvars
+
+# OTLP export, following the OpenTelemetry SDK environment variable spec.
+# endpoint applies to every signal; a signal's own endpoint overrides it.
+# A signal exports only when it is enabled and resolves to an endpoint.
+#
+# metrics.enabled disables OTLP metrics push from the Go components and router.
+# traces.enabled disables OTLP trace push from the Go components and router.
+# logs.enabled gates OTLP actor events from ateapi and the ateworkers, plus the
+# router's access log. Actor events go to stdout when OTLP logs are disabled
+# or no endpoint resolves.
+otel:
+  endpoint: ""
+  traces:
+    enabled: true
+    endpoint: ""
+    samplingRatio: 0.01
+  metrics:
+    enabled: true
+    endpoint: ""
+  logs:
+    enabled: true
+    endpoint: ""
+
+# Values under `global` are visible to this chart and to every subchart. A parent
+# chart or an operator sets one value here instead of one value per chart.
+global:
+  # -- Mirror registry that overrides where every image is pulled from. This is
+  # the air-gap knob. It wins over image.registry for component images. Each
+  # `images.*` reference has its registry segment replaced. Repository paths are
+  # preserved, so a mirror only has to copy images under their existing paths.
+  # For control without the override, leave this unset and set image.registry.
+  imageRegistry: ""
+  # -- Pull secrets merged (union) into each pod's own imagePullSecrets list.
+  imagePullSecrets: []
+  # -- Fallback imagePullPolicy where a container does not set one.
+  imagePullPolicy: ""
+
+# Labels added to every long-running pod the chart renders, next to the chart's
+# own `app` label, which they cannot replace. For example the label a
+# multi-tenant telemetry collector routes a pod's OTLP export by. The
+# rustfs-bucket-init Job does not get them: a Job's pod template is immutable,
+# so a change would fail the upgrade.
+podLabels: {}
+
+# Pull secrets for every pod this chart renders. Merged with global.imagePullSecrets.
+imagePullSecrets: []
+
+image:
+  # Registry host for the component images, and nothing else. To change
+  # environments, change only this value or global.imageRegistry, which overrides
+  # it. A path inside `registry` fails the render, and the error names this
+  # split.
+  registry: ghcr.io
+  # Image path prefix under the registry, ahead of each component name. The path
+  # is identical on every registry that serves the images. A mirror copies the
+  # images under this same path.
+  repository: kagent-dev/substrate
+  tag: ""
+
+images:
+  rustfs: rustfs/rustfs:1.0.3@sha256:9ca9559533b537d10482fe923288b676ad08f92a7069d9a17327fbae3cab688b
+  awsCli: amazon/aws-cli:2.38.5@sha256:c8156a0e74e13929a42d7e60f0d4e14e7d28d980cd21822505d4bff80e5460c1
+  agentgateway: cr.agentgateway.dev/agentgateway:v0.0.0-alpha.ffb1aa09@sha256:974879b9da6c853bd078f360acc05d2daea0da86235d0d7788ed6a60573a5ca7
+  busybox: busybox:1.36

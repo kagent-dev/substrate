@@ -245,7 +245,7 @@ func loadChart(charts fs.FS, name, tag string) (*chart.Chart, error) {
 var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
 
 // stampVersion sets the chart and app version from a release tag, the same
-// way .github/scripts/release/publish-charts.sh does. Dev builds keep the
+// way .github/scripts/release/kagent-publish-charts.sh does. Dev builds keep the
 // versions in Chart.yaml.
 func stampVersion(ch *chart.Chart, tag string) {
 	if !releaseTag.MatchString(tag) {

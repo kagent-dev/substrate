@@ -30,10 +30,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
       - name: Lint the chart
-        run: helm lint charts/substrate charts/substrate-crds charts/substrate-podcert charts/substrate-atelet
+        run: helm lint kagent-charts/substrate kagent-charts/substrate-crds kagent-charts/substrate-podcert kagent-charts/substrate-atelet
       - name: Verify committed manifests match the chart output
         run: hack/render-manifests.sh --check
       - name: Install helm-unittest
         run: .github/scripts/helm-verify/install-helm-unittest.sh
       - name: Run the chart unit tests
-        run: helm unittest charts/substrate charts/substrate-podcert charts/substrate-atelet
+        run: helm unittest kagent-charts/substrate kagent-charts/substrate-podcert kagent-charts/substrate-atelet

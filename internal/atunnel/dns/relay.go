@@ -45,6 +45,11 @@ type Relay struct {
 	listenPacket func(network, address string) (net.PacketConn, error)
 
 	metrics *metrics
+
+	// --- Start Kagent ---
+	// staticHosts are the names the relay answers itself; see SetStaticHosts.
+	staticHosts staticHosts
+	// --- End Kagent ---
 }
 
 // NewRelay reads nameservers from resolvConfPath and forwards to each on port 53.
@@ -113,5 +118,7 @@ func NewRelayForUpstreams(upstreams []string) (*Relay, error) {
 // serveOn serves DNS on netC's sockets, which the caller has already bound,
 // and dials upstreams with netC's dialer.
 func (r *Relay) serveOn(ctx context.Context, netC *netConn, policy PolicySource) (*Server, error) {
-	return newServer(ctx, &serverConfig{upstreams: r.upstreams, policy: policy, metrics: r.metrics}, netC)
+	// --- Start Kagent ---
+	return newServer(ctx, &serverConfig{upstreams: r.upstreams, policy: policy, metrics: r.metrics, staticHosts: r.staticHosts}, netC)
+	// --- End Kagent ---
 }

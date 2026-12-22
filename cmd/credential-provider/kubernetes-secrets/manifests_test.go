@@ -38,17 +38,17 @@ func TestProviderManifests(t *testing.T) {
 		image                         string
 		args                          []string
 	}{
-		{name: "default", tool: "helm", namespace: "ate-system", args: []string{"template", "substrate", "../../../charts/substrate", "-n", "ate-system"}},
+		{name: "default", tool: "helm", namespace: "ate-system", args: []string{"template", "substrate", "../../../kagent-charts/substrate", "-n", "ate-system"}},
 		{name: "custom release", tool: "helm", namespace: "custom", prefix: "test-",
-			args: []string{"template", "test", "../../../charts/substrate", "-n", "custom", "--set", "credentialProvider.namespacePolicies[0].atespace=team-a", "--set", "credentialProvider.namespacePolicies[0].allowedNamespaces[0]=ns1"}},
+			args: []string{"template", "test", "../../../kagent-charts/substrate", "-n", "custom", "--set", "credentialProvider.namespacePolicies[0].atespace=team-a", "--set", "credentialProvider.namespacePolicies[0].allowedNamespaces[0]=ns1"}},
 		{name: "kustomize", tool: "kubectl", namespace: "ate-system",
 			args: []string{"kustomize", "../../../manifests/egress-credential-injection"}},
 		{name: "CI images", tool: "helm", namespace: "ate-system",
 			image: "localhost:5001/kagent-dev/substrate/kubernetes-secrets:helm-e2e",
-			args:  []string{"template", "substrate", "../../../charts/substrate", "-n", "ate-system", "--set", "image.registry=localhost:5001", "--set", "image.tag=helm-e2e"}},
+			args:  []string{"template", "substrate", "../../../kagent-charts/substrate", "-n", "ate-system", "--set", "image.registry=localhost:5001", "--set", "image.tag=helm-e2e"}},
 		{name: "global images", tool: "helm", namespace: "ate-system",
 			image: "mirror.example/custom/substrate/kubernetes-secrets:test",
-			args: []string{"template", "substrate", "../../../charts/substrate", "-n", "ate-system",
+			args: []string{"template", "substrate", "../../../kagent-charts/substrate", "-n", "ate-system",
 				"--set", "image.repository=custom/substrate", "--set", "image.tag=test", "--set", "global.imageRegistry=mirror.example",
 				"--set", "imagePullSecrets[0].name=local", "--set", "global.imagePullSecrets[0].name=global", "--set", "global.imagePullPolicy=Always"}},
 	} {
@@ -248,9 +248,9 @@ func TestHelmAgentgatewayCredentialConfiguration(t *testing.T) {
 		args                    []string
 	}{
 		{name: "default", tool: "helm", host: "k8s-credential-provider.ate-system.svc:50051", roots: "/run/servicedns.podcert.ate.dev/trust-bundle.pem",
-			args: []string{"template", "substrate", "../../../charts/substrate", "-n", "ate-system"}},
+			args: []string{"template", "substrate", "../../../kagent-charts/substrate", "-n", "ate-system"}},
 		{name: "custom release", tool: "helm", host: "test-k8s-credential-provider.custom.svc:50051", roots: "/run/servicedns.podcert.ate.dev/trust-bundle.pem",
-			args: []string{"template", "test", "../../../charts/substrate", "-n", "custom"}},
+			args: []string{"template", "test", "../../../kagent-charts/substrate", "-n", "custom"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := exec.LookPath(tc.tool); err != nil {

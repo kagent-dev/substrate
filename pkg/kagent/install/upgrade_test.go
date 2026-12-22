@@ -24,7 +24,7 @@ import (
 	apiextfake "k8s.io/apiextensions-api/pkg/client/clientset/clientset/fake"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	chartsfs "go.ate.dev/substrate/charts"
+	chartsfs "go.ate.dev/substrate/kagent-charts"
 )
 
 func TestCheckSkew(t *testing.T) {

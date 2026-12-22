@@ -40,6 +40,11 @@ data:
     hostssl all postgres all reject
     # Client certificate CNs must match the requested database username.
     hostssl atepg substrate_owner_user,substrate_readwrite_user all cert
+    # --- Start Kagent ---
+    # The egress gateway's catalog login. pkg/postgressetup/gatewaycatalog.sql
+    # creates it.
+    hostssl atepg agentgateway_user all cert
+    # --- End Kagent ---
   reload-tls.sh: |
     # PostgreSQL opens ssl_cert_file, ssl_key_file and ssl_ca_file at startup
     # and on SIGHUP, and nowhere else. The kubelet replaces the projected pod
