@@ -75,10 +75,11 @@ func PauseAtelet(t *testing.T, ctx context.Context) (resume func()) {
 			t.Fatalf("finding atelet's pid on %s: %v: %s", pod.Spec.NodeName, err, out)
 		}
 		pid := strings.TrimSpace(out)
+		// Recorded first: a failed docker exec may still have stopped it.
+		paused = append(paused, process{pod.Spec.NodeName, pid})
 		if out, err := nodeExec(pod.Spec.NodeName, "kill", "-STOP", pid); err != nil {
 			t.Fatalf("pausing atelet pid %s on %s: %v: %s", pid, pod.Spec.NodeName, err, out)
 		}
-		paused = append(paused, process{pod.Spec.NodeName, pid})
 	}
 	if len(paused) == 0 {
 		t.Fatalf("no running atelet pod in %s", ns)

@@ -73,8 +73,8 @@ Each scenario is written in Given/When/Then form in its test's doc comment.
 | A podidentity leaf is P-384 | `internal/podidentity/podidentity.go` | `identity/TestRouterClientCertificateP384` |
 | Suspending an actor frees its worker within 30 seconds | Outcome only, see Gaps: `UpdateActorAndRelease` in `controlapi/workflow_suspend.go`, `controlapi/worker.go`, `store/atepg/worker_assignment.go` | `workers/TestWorkerRelease` |
 | Deleting a running actor frees its worker within 30 seconds | Outcome only, see Gaps: `UpdateActorAndRelease` in `controlapi/workflow_delete.go` | `workers/TestWorkerRelease` |
-| Namespace grant and default deny | `cmd/credential-provider/kubernetes-secrets/*.go` | `credentials/TestKubernetesCredentialInjection` |
-| A label selector admits a labeled Secret and refuses an unlabeled one or one with the wrong label value | `cmd/credential-provider/kubernetes-secrets/kubeprovider.go` | `credentials/TestKubernetesCredentialInjection` |
+| Namespace grant and default deny | Outcome only, see Gaps: `cmd/credential-provider/kubernetes-secrets/*.go` | `credentials/TestKubernetesCredentialInjection` |
+| A label selector admits a labeled Secret and refuses an unlabeled one or one with the wrong label value | Outcome only, see Gaps: `cmd/credential-provider/kubernetes-secrets/nsauthz.go` | `credentials/TestKubernetesCredentialInjection` |
 | `kubectl ate status` lists every expected release, workload and Secret, all healthy | `pkg/kagent/install` | `install/TestKubectlAteStatus`, `install/status/TestProblems` |
 | `kubectl ate admin` defaults to P-384 and ES384 | `cmd/kubectl-ate/internal/cmd/admin.go` | `install/TestAdminPoolDefaults` |
 | ateapi's actor workflow deadline defaults to 5m | `cmd/ateapi/main.go`, `server/server.go`, `controlapi/service.go` | `install/TestActorWorkflowDeadlineDefault` |
@@ -131,10 +131,15 @@ These Kagent blocks have no test here:
   These are demo and development files that no install uses.
 - **The Envoy TLS maximum in `cmd/atenet/internal/router/xds.go`.** CI runs
   the agentgateway dataplane.
-- **Policy-file validation and strict URI parsing in the credential
-  provider.** That package is `main`, so these tests can't import it. A
-  malformed URI is refused with or without the Kagent block, so an E2E test
-  can't tell them apart.
+- **The credential provider's Kagent blocks**
+  (`cmd/credential-provider/kubernetes-secrets`): a nil authorizer denies,
+  policy files are parsed strictly, policy and URI names are validated,
+  Kubernetes read errors return a generic message, and `--injector-identity`
+  must be a SPIFFE URI. Namespace grants and label selectors are upstream,
+  and the Helm install always configures an authorizer, so `credentials`
+  passes without these blocks. That package is `main`, so these tests can't
+  import it; its own unit tests, which run in the fork, cover the nil
+  authorizer and the validation.
 - **Changes to the ateapi store, storecontract, and functionaltest harness
   signatures.** The upstream tests that run in the fork cover these.
 

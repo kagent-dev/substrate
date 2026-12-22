@@ -134,12 +134,16 @@ func podCertificates(v any) []map[string]any {
 //	  Given each agentgateway router config under manifests/
 //	  When the routes that serve actors are read
 //	  Then each answers 404 when ate-target-actor repeats in the CONNECT headers
-//	  And each answers 404 when ate-target-actor repeats in the request headers
+//	  Or when it repeats in the request headers
+//
+// The condition is compared whole, ignoring whitespace: a weakened operator
+// or a dropped presence check changes which requests are refused.
 func TestAgentgatewayRejectsDuplicateActorHeader(t *testing.T) {
-	checks := []string{
-		"size(source.connectHeaders.raw()['ate-target-actor']) != 1",
-		"size(request.headers.raw()['ate-target-actor']) != 1",
-	}
+	want := strings.Join(strings.Fields(`
+		('ate-target-actor' in source.connectHeaders &&
+		 size(source.connectHeaders.raw()['ate-target-actor']) != 1) ||
+		('ate-target-actor' in request.headers &&
+		 size(request.headers.raw()['ate-target-actor']) != 1)`), "")
 	for _, rel := range []string{
 		"ate-install/components/agentgateway/configmap.yaml",
 		"ate-install/components/agentgateway-static-mtls/configmap.yaml",
@@ -151,22 +155,14 @@ func TestAgentgatewayRejectsDuplicateActorHeader(t *testing.T) {
 				t.Fatal("no route named substrate-actors*")
 			}
 			for _, route := range routes {
-				var rejected [2]bool
+				rejected := false
 				for _, c := range list(child(child(route, "policies"), "directResponse"), "conditional") {
-					if c["status"] != float64(404) {
-						continue
-					}
-					cond := strings.Join(strings.Fields(str(c, "condition")), "")
-					for i, check := range checks {
-						if strings.Contains(cond, strings.Join(strings.Fields(check), "")) {
-							rejected[i] = true
-						}
+					if c["status"] == float64(404) && strings.Join(strings.Fields(str(c, "condition")), "") == want {
+						rejected = true
 					}
 				}
-				for i, check := range checks {
-					if !rejected[i] {
-						t.Errorf("route %q has no 404 directResponse with %q", str(route, "name"), check)
-					}
+				if !rejected {
+					t.Errorf("route %q has no 404 directResponse with condition %s", str(route, "name"), want)
 				}
 			}
 		})

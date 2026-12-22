@@ -36,8 +36,10 @@ import (
 // labelKey is the selector label values.yaml grants the labeled atespace.
 const labelKey = "kagent.dev/e2e-credential"
 
-// TestKubernetesCredentialInjection covers the Kagent namespace and label
-// authorization in cmd/credential-provider/kubernetes-secrets. It needs the
+// TestKubernetesCredentialInjection checks the outcome of namespace and label
+// authorization in cmd/credential-provider/kubernetes-secrets. The
+// authorization is upstream and passes without the Kagent blocks there; see
+// the README's Gaps. It needs the
 // Helm values in values.yaml, and runs real actors against a local HTTP origin
 // through the installed gateway. The origin answers /credential with 204 only
 // when the bearer token matches the Secret, and 401 otherwise.

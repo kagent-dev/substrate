@@ -22,6 +22,7 @@ import (
 	"crypto/elliptic"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,10 @@ func TestKubectlAteStatus(t *testing.T) {
 //	  Given no --alg flag
 //	  When kubectl ate admin make-jwt-pool creates a pool and add-jwt-key adds a key
 //	  Then both authorities in the pool use ES384
+//	  And each command's help shows --alg defaulting to ES384
+//
+// The two commands share the variable --alg sets, so the last registration's
+// default reaches both; only the help shows each command's own default.
 func TestAdminPoolDefaults(t *testing.T) {
 	ctx := t.Context()
 	bin := buildKubectlAte(t)
@@ -116,6 +121,15 @@ func TestAdminPoolDefaults(t *testing.T) {
 		for _, a := range pool.Authorities {
 			if a.Algorithm != "ES384" {
 				t.Errorf("authority %s uses %s, want ES384", a.ID, a.Algorithm)
+			}
+		}
+		for _, cmd := range []string{"make-jwt-pool", "add-jwt-key"} {
+			out, err := run(t, bin, "admin", cmd, "--help")
+			if err != nil {
+				t.Fatalf("kubectl-ate admin %s --help: %v\n%s", cmd, err, out)
+			}
+			if !regexp.MustCompile(`--alg string .*\(default "ES384"\)`).MatchString(out) {
+				t.Errorf("kubectl-ate admin %s --help doesn't show --alg defaulting to ES384:\n%s", cmd, out)
 			}
 		}
 	})
