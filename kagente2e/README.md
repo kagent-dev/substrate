@@ -57,6 +57,7 @@ Each scenario is written in Given/When/Then form in its test's doc comment.
 | SEC 1 and PKCS#8 EC keys load from a credential bundle | `internal/credbundle` | `contract/TestCredBundleECKeys` |
 | Pod identity requests use a P-384 key | `internal/podidentity/podidentity.go` | `contract/TestPodIdentityP384` |
 | Every podCertificate projection in `manifests/` and the CSI hostpath driver requests `ECDSAP384` | `manifests/ate-install/**/*.yaml`, `manifests/egress-credential-injection/*.yaml`, `hack/third_party/csi-driver-host-path/deploy/csi-hostpath-testing.yaml` | `contract/TestManifestPodCertificatesP384` |
+| The CSI NFS setup script's podCertificate projection requests `ECDSAP384` | `hack/setup-csi-nfs-kind.sh` | `contract/TestScriptPodCertificatesP384` |
 | agentgateway refuses a repeated `ate-target-actor` header on every actor route | `manifests/ate-install/components/agentgateway{,-static-mtls}/configmap.yaml` | `contract/TestAgentgatewayRejectsDuplicateActorHeader` |
 | Egress agentgateway mints P-384 leaves | `manifests/ate-install/components/agentgateway/kustomization.yaml` | `contract/TestAgentgatewayEgressCurveP384` |
 | Postgres prefers `X25519MLKEM768` key exchange | `manifests/ate-install/postgres/postgres.yaml`, `manifests/ate-install/postgres-size10/postgres-config-patch.yaml` | `contract/TestPostgresPostQuantumKeyExchange` |
@@ -77,9 +78,9 @@ Each scenario is written in Given/When/Then form in its test's doc comment.
 | A label selector admits a labeled Secret and refuses an unlabeled one or one with the wrong label value | Outcome only, see Gaps: `cmd/credential-provider/kubernetes-secrets/nsauthz.go` | `credentials/TestKubernetesCredentialInjection` |
 | `kubectl ate status` lists every expected release, workload and Secret, all healthy | `pkg/kagent/install` | `install/TestKubectlAteStatus`, `install/status/TestProblems` |
 | `kubectl ate admin` defaults to P-384 and ES384 | `cmd/kubectl-ate/internal/cmd/admin.go` | `install/TestAdminPoolDefaults` |
-| ateapi's actor workflow deadline defaults to 5m | `cmd/ateapi/main.go`, `server/server.go`, `controlapi/service.go` | `install/TestActorWorkflowDeadlineDefault` |
+| ateapi's `--actor-workflow-deadline` flag defaults to 5m | the flag in `cmd/ateapi/main.go` | `install/TestActorWorkflowDeadlineDefault` |
 | Resume, suspend and resume work without TLS | `cmd/ateapi/main.go`, `controlapi/dialer.go`, `cmd/atelet/main.go` | `insecure/TestInsecureAteletLifecycle` |
-| A resume against a hung atelet ends at the workflow deadline, and the actor resumes once atelet answers | `acquireActorLease` in `controlapi/workflow.go` | `faults/TestWorkflowDeadlineEndsHungResume` |
+| A resume against a hung atelet ends at the workflow deadline, and the actor resumes once atelet answers | `acquireActorLease` in `controlapi/workflow.go`, and the deadline's path from `cmd/ateapi/main.go` through `server/server.go` and `controlapi/service.go` | `faults/TestWorkflowDeadlineEndsHungResume` |
 
 `forktest/TestE2EModules` checks the harness rather than a block. CI finds
 the suites with `hack/fork/e2e-modules.sh`, and that script must fail, not

@@ -19,6 +19,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -111,6 +112,56 @@ func walkPodCertificates(t *testing.T, root, dir string, found map[string]int) {
 	})
 	if err != nil {
 		t.Fatalf("walking %s: %v", dir, err)
+	}
+}
+
+// podCertificateScripts are shell scripts that apply podCertificate
+// projections from heredocs or kubectl patch strings.
+var podCertificateScripts = []string{
+	"hack/setup-csi-nfs-kind.sh",
+}
+
+// scriptYAML matches a heredoc body or a single-quoted kubectl patch.
+var scriptYAML = regexp.MustCompile(`(?s)<<'?EOF'?\n(.*?)\nEOF\n|--patch '(.*?)'`)
+
+// TestScriptPodCertificatesP384 covers the Kagent keyType blocks in the
+// podCertificate projections that development scripts apply.
+//
+//	Scenario: every pod certificate a script applies requests a P-384 key
+//	  Given each script in podCertificateScripts
+//	  When the YAML in its heredocs and kubectl patch strings is read
+//	  Then each podCertificate projection sets keyType ECDSAP384
+//	  And each script has at least one projection
+func TestScriptPodCertificatesP384(t *testing.T) {
+	root, err := forktest.RepoRoot()
+	if err != nil {
+		t.Fatalf("finding the repository root: %v", err)
+	}
+	for _, script := range podCertificateScripts {
+		data, err := os.ReadFile(filepath.Join(root, script))
+		if err != nil {
+			t.Fatalf("reading %s: %v", script, err)
+		}
+		found := 0
+		for _, m := range scriptYAML.FindAllStringSubmatch(string(data), -1) {
+			body := m[1] + m[2]
+			for _, doc := range strings.Split(body, "\n---") {
+				var v any
+				if err := yaml.Unmarshal([]byte(doc), &v); err != nil {
+					t.Errorf("%s: parsing embedded YAML: %v", script, err)
+					continue
+				}
+				for _, pc := range podCertificates(v) {
+					found++
+					if got := pc["keyType"]; got != "ECDSAP384" {
+						t.Errorf("%s: podCertificate for signer %v has keyType %v, want ECDSAP384", script, pc["signerName"], got)
+					}
+				}
+			}
+		}
+		if found == 0 {
+			t.Errorf("%s: no podCertificate projection found", script)
+		}
 	}
 }
 

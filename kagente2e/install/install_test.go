@@ -136,9 +136,11 @@ func TestAdminPoolDefaults(t *testing.T) {
 }
 
 // TestActorWorkflowDeadlineDefault covers the Kagent --actor-workflow-deadline
-// flag of ateapi (cmd/ateapi main.go).
+// flag of ateapi (cmd/ateapi main.go). It reads only the flag's logged value;
+// faults/TestWorkflowDeadlineEndsHungResume checks that the deadline reaches
+// the workflows.
 //
-//	Scenario: ateapi bounds actor workflows at five minutes by default
+//	Scenario: ateapi's workflow deadline flag defaults to five minutes
 //	  Given the chart does not set --actor-workflow-deadline
 //	  When ateapi starts
 //	  Then it logs actor-workflow-deadline as 5m
