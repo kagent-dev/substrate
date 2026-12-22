@@ -42,6 +42,7 @@ import (
 	"go.ate.dev/substrate/internal/e2e"
 	"go.ate.dev/substrate/internal/localca"
 	"go.ate.dev/substrate/internal/localjwtauthority"
+	"go.ate.dev/substrate/internal/podidentity"
 	"go.ate.dev/substrate/internal/portforward"
 	"go.ate.dev/substrate/internal/resources"
 	"go.ate.dev/substrate/kagente2e/forktest"
@@ -146,7 +147,7 @@ func TestWorkerIdentity(t *testing.T) {
 				}
 				for _, src := range v.Projected.Sources {
 					pc := src.PodCertificate
-					if pc == nil || pc.SignerName != "podidentity.podcert.ate.dev/identity" {
+					if pc == nil || pc.SignerName != podidentity.SignerName {
 						continue
 					}
 					found++

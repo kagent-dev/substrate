@@ -187,41 +187,38 @@ func podCertificates(v any) []map[string]any {
 // directResponse blocks in the agentgateway router configs.
 //
 //	Scenario: a request naming more than one target actor is refused
-//	  Given each agentgateway router config under manifests/
-//	  When the routes that serve actors are read
-//	  Then each answers 404 when ate-target-actor repeats in the CONNECT headers
+//	  Given every route under manifests/ with a substrateIngress policy
+//	  When its directResponse conditions are read
+//	  Then it answers 404 when ate-target-actor repeats in the CONNECT headers
 //	  Or when it repeats in the request headers
+//	  And there is at least one such route
 //
-// The condition is compared whole, ignoring whitespace: a weakened operator
-// or a dropped presence check changes which requests are refused.
+// Routes are found by their policy, not by file or ConfigMap name. The
+// condition is compared whole, ignoring whitespace: a weakened operator or a
+// dropped presence check changes which requests are refused.
 func TestAgentgatewayRejectsDuplicateActorHeader(t *testing.T) {
 	want := strings.Join(strings.Fields(`
 		('ate-target-actor' in source.connectHeaders &&
 		 size(source.connectHeaders.raw()['ate-target-actor']) != 1) ||
 		('ate-target-actor' in request.headers &&
 		 size(request.headers.raw()['ate-target-actor']) != 1)`), "")
-	for _, rel := range []string{
-		"ate-install/components/agentgateway/configmap.yaml",
-		"ate-install/components/agentgateway-static-mtls/configmap.yaml",
-	} {
-		t.Run(rel, func(t *testing.T) {
-			config := embeddedYAML(t, configMapData(t, rel, "atenet-router-agentgateway-config", "config.yaml"))
-			routes := actorRoutes(config)
-			if len(routes) == 0 {
-				t.Fatal("no route with a substrateIngress policy")
+	routes := manifestNodes(t, func(m map[string]any) bool {
+		_, ok := child(m, "policies")["substrateIngress"]
+		return ok
+	})
+	if len(routes) == 0 {
+		t.Fatal("manifests/ has no route with a substrateIngress policy")
+	}
+	for _, r := range routes {
+		rejected := false
+		for _, c := range list(child(child(r.node, "policies"), "directResponse"), "conditional") {
+			if c["status"] == float64(404) && strings.Join(strings.Fields(str(c, "condition")), "") == want {
+				rejected = true
 			}
-			for _, route := range routes {
-				rejected := false
-				for _, c := range list(child(child(route, "policies"), "directResponse"), "conditional") {
-					if c["status"] == float64(404) && strings.Join(strings.Fields(str(c, "condition")), "") == want {
-						rejected = true
-					}
-				}
-				if !rejected {
-					t.Errorf("route %q has no 404 directResponse with condition %s", str(route, "name"), want)
-				}
-			}
-		})
+		}
+		if !rejected {
+			t.Errorf("%s: route %q has no 404 directResponse with condition %s", r.rel, str(r.node, "name"), want)
+		}
 	}
 }
 
@@ -229,40 +226,21 @@ func TestAgentgatewayRejectsDuplicateActorHeader(t *testing.T) {
 // agentgateway component.
 //
 //	Scenario: egress agentgateway mints P-384 leaves
-//	  Given the agentgateway kustomize component
-//	  When its patch of the atenet-egress Deployment is read
-//	  Then the agentgateway container sets ECC_CURVE to P384
+//	  Given every ECC_CURVE environment variable under manifests/
+//	  Then each is set to P384
+//	  And there is at least one
 func TestAgentgatewayEgressCurveP384(t *testing.T) {
-	const rel = "ate-install/components/agentgateway/kustomization.yaml"
-	var kustomization map[string]any
-	if err := yaml.Unmarshal(readManifest(t, rel), &kustomization); err != nil {
-		t.Fatalf("%s: parsing YAML: %v", rel, err)
+	envs := manifestNodes(t, func(m map[string]any) bool {
+		_, ok := m["value"]
+		return m["name"] == "ECC_CURVE" && ok
+	})
+	if len(envs) == 0 {
+		t.Fatal("manifests/ sets no ECC_CURVE")
 	}
-	var found bool
-	for _, p := range list(kustomization, "patches") {
-		target := child(p, "target")
-		if str(target, "kind") != "Deployment" || str(target, "name") != "atenet-egress" {
-			continue
+	for _, e := range envs {
+		if got := str(e.node, "value"); got != "P384" {
+			t.Errorf("%s: ECC_CURVE = %q, want P384", e.rel, got)
 		}
-		var patch any
-		if err := yaml.Unmarshal([]byte(str(p, "patch")), &patch); err != nil {
-			t.Fatalf("%s: parsing the atenet-egress patch: %v", rel, err)
-		}
-		for _, c := range containersNamed(patch, "agentgateway") {
-			found = true
-			var curve []string
-			for _, e := range list(c, "env") {
-				if str(e, "name") == "ECC_CURVE" {
-					curve = append(curve, str(e, "value"))
-				}
-			}
-			if len(curve) != 1 || curve[0] != "P384" {
-				t.Errorf("agentgateway container sets ECC_CURVE to %q, want exactly P384", curve)
-			}
-		}
-	}
-	if !found {
-		t.Fatalf("%s: no agentgateway container in a patch of Deployment atenet-egress", rel)
 	}
 }
 
@@ -270,25 +248,28 @@ func TestAgentgatewayEgressCurveP384(t *testing.T) {
 // the postgresql.conf values.
 //
 //	Scenario: Postgres offers hybrid post-quantum key exchange first
-//	  Given each postgresql.conf under manifests/
+//	  Given every postgresql.conf under manifests/, including merge patches
 //	  When ssl_groups is read
 //	  Then its first preference tier includes X25519MLKEM768
+//	  And there is at least one postgresql.conf
 func TestPostgresPostQuantumKeyExchange(t *testing.T) {
-	for _, rel := range []string{
-		"ate-install/postgres/postgres.yaml",
-		// A merge patch onto postgres-config, so it has no kind or name.
-		"ate-install/postgres-size10/postgres-config-patch.yaml",
-	} {
-		t.Run(rel, func(t *testing.T) {
-			groups, ok := postgresSetting(configMapData(t, rel, "postgres-config", "postgresql.conf"), "ssl_groups")
-			if !ok {
-				t.Fatal("postgresql.conf does not set ssl_groups")
-			}
-			firstTier, _, _ := strings.Cut(groups, "/")
-			if !slices.Contains(strings.Split(strings.ReplaceAll(firstTier, " ", ""), ":"), "X25519MLKEM768") {
-				t.Errorf("ssl_groups = %q, want X25519MLKEM768 in the first tier", groups)
-			}
-		})
+	confs := manifestNodes(t, func(m map[string]any) bool {
+		_, ok := m["postgresql.conf"].(string)
+		return ok
+	})
+	if len(confs) == 0 {
+		t.Fatal("manifests/ has no postgresql.conf")
+	}
+	for _, c := range confs {
+		groups, ok := postgresSetting(str(c.node, "postgresql.conf"), "ssl_groups")
+		if !ok {
+			t.Errorf("%s: postgresql.conf does not set ssl_groups", c.rel)
+			continue
+		}
+		firstTier, _, _ := strings.Cut(groups, "/")
+		if !slices.Contains(strings.Split(strings.ReplaceAll(firstTier, " ", ""), ":"), "X25519MLKEM768") {
+			t.Errorf("%s: ssl_groups = %q, want X25519MLKEM768 in the first tier", c.rel, groups)
+		}
 	}
 }
 
@@ -296,69 +277,91 @@ func TestPostgresPostQuantumKeyExchange(t *testing.T) {
 // Envoy config.
 //
 //	Scenario: egress reaches origins over TLS 1.3
-//	  Given the atenet-egress Envoy config
-//	  When each cluster with an upstream TLS transport socket is read
+//	  Given every Envoy UpstreamTlsContext under manifests/
 //	  Then its maximum TLS version is TLSv1_3
-//	  And there is at least one such cluster
+//	  And there is at least one
 //
-// Clusters are found by their transport socket, not by name, so an upstream
-// rename or a new TLS cluster is still checked.
+// Contexts are found by type, not by cluster or ConfigMap name, so an
+// upstream rename or a new TLS cluster is still checked.
 func TestEgressUpstreamTLS13(t *testing.T) {
-	const rel = "ate-install/atenet-egress.yaml"
-	envoy := embeddedYAML(t, configMapData(t, rel, "atenet-egress", "envoy.yaml"))
-	checked := 0
-	for _, c := range list(child(envoy, "static_resources"), "clusters") {
-		name := str(c, "name")
-		socket := child(child(c, "transport_socket"), "typed_config")
-		if !strings.HasSuffix(str(socket, "@type"), ".UpstreamTlsContext") {
-			continue
-		}
-		checked++
-		if got := str(child(child(socket, "common_tls_context"), "tls_params"), "tls_maximum_protocol_version"); got != "TLSv1_3" {
-			t.Errorf("cluster %q allows upstream TLS up to %q, want TLSv1_3", name, got)
-		}
+	contexts := manifestNodes(t, func(m map[string]any) bool {
+		return strings.HasSuffix(str(m, "@type"), ".UpstreamTlsContext")
+	})
+	if len(contexts) == 0 {
+		t.Fatal("manifests/ has no Envoy UpstreamTlsContext")
 	}
-	if checked == 0 {
-		t.Errorf("%s: no cluster with an upstream TLS transport socket", rel)
+	for _, c := range contexts {
+		if got := str(child(child(c.node, "common_tls_context"), "tls_params"), "tls_maximum_protocol_version"); got != "TLSv1_3" {
+			t.Errorf("%s: an UpstreamTlsContext allows TLS up to %q, want TLSv1_3", c.rel, got)
+		}
 	}
 }
 
-// containersNamed returns the containers named name anywhere in v, so it
-// reads both strategic merge and JSON 6902 patches.
-func containersNamed(v any, name string) []map[string]any {
-	var out []map[string]any
-	switch v := v.(type) {
-	case map[string]any:
-		if v["name"] == name && v["image"] != nil {
-			return append(out, v)
-		}
-		for _, c := range v {
-			out = append(out, containersNamed(c, name)...)
-		}
-	case []any:
-		for _, c := range v {
-			out = append(out, containersNamed(c, name)...)
-		}
-	}
-	return out
+// manifestNode is a YAML mapping found under manifests/.
+type manifestNode struct {
+	rel  string
+	node map[string]any
 }
 
-// actorRoutes returns the agentgateway routes that serve actors, which are the
-// ones with a substrateIngress policy, at the top level and inside bind
-// listeners.
-func actorRoutes(config map[string]any) []map[string]any {
-	var routes []map[string]any
-	routes = append(routes, list(config, "routes")...)
-	for _, bind := range list(config, "binds") {
-		for _, l := range list(bind, "listeners") {
-			routes = append(routes, list(l, "routes")...)
+// manifestNodes returns every mapping under manifests/ that match accepts.
+// It also reads YAML embedded in multi-line strings, such as ConfigMap data
+// and kustomize patches.
+func manifestNodes(t *testing.T, match func(map[string]any) bool) []manifestNode {
+	t.Helper()
+	root, err := forktest.RepoRoot()
+	if err != nil {
+		t.Fatalf("finding the repository root: %v", err)
+	}
+	var out []manifestNode
+	var walk func(rel string, v any)
+	walk = func(rel string, v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			if match(v) {
+				out = append(out, manifestNode{rel, v})
+			}
+			for _, c := range v {
+				walk(rel, c)
+			}
+		case []any:
+			for _, c := range v {
+				walk(rel, c)
+			}
+		case string:
+			if strings.Contains(v, "\n") {
+				for _, doc := range strings.Split(v, "\n---") {
+					var inner any
+					if yaml.Unmarshal([]byte(doc), &inner) == nil {
+						switch inner.(type) {
+						case map[string]any, []any:
+							walk(rel, inner)
+						}
+					}
+				}
+			}
 		}
 	}
-	var out []map[string]any
-	for _, r := range routes {
-		if _, ok := child(r, "policies")["substrateIngress"]; ok {
-			out = append(out, r)
+	dir := filepath.Join(root, "manifests")
+	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".yaml") {
+			return err
 		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		for _, doc := range bytes.Split(data, []byte("\n---")) {
+			var v any
+			if err := yaml.Unmarshal(doc, &v); err != nil {
+				t.Fatalf("%s: parsing YAML: %v", rel, err)
+			}
+			walk(rel, v)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	return out
 }
@@ -376,49 +379,6 @@ func postgresSetting(conf, key string) (string, bool) {
 		}
 	}
 	return value, found
-}
-
-func readManifest(t *testing.T, rel string) []byte {
-	t.Helper()
-	root, err := forktest.RepoRoot()
-	if err != nil {
-		t.Fatalf("finding the repository root: %v", err)
-	}
-	data, err := os.ReadFile(filepath.Join(root, "manifests", filepath.FromSlash(rel)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return data
-}
-
-// configMapData returns data[key] of the ConfigMap named name in rel, or of a
-// document in rel with no kind, which is a patch onto that ConfigMap.
-func configMapData(t *testing.T, rel, name, key string) string {
-	t.Helper()
-	for _, doc := range bytes.Split(readManifest(t, rel), []byte("\n---")) {
-		var obj map[string]any
-		if err := yaml.Unmarshal(doc, &obj); err != nil {
-			t.Fatalf("%s: parsing YAML: %v", rel, err)
-		}
-		kind := str(obj, "kind")
-		if kind == "" && child(obj, "data") != nil || kind == "ConfigMap" && str(child(obj, "metadata"), "name") == name {
-			if v, ok := child(obj, "data")[key].(string); ok {
-				return v
-			}
-			t.Fatalf("%s: ConfigMap %s has no data key %q", rel, name, key)
-		}
-	}
-	t.Fatalf("%s: no ConfigMap named %s", rel, name)
-	return ""
-}
-
-func embeddedYAML(t *testing.T, s string) map[string]any {
-	t.Helper()
-	var v map[string]any
-	if err := yaml.Unmarshal([]byte(s), &v); err != nil {
-		t.Fatalf("parsing embedded YAML: %v", err)
-	}
-	return v
 }
 
 func child(m map[string]any, key string) map[string]any {

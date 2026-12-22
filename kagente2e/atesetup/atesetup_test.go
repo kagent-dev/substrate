@@ -23,7 +23,6 @@ import (
 	"strings"
 	"testing"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"go.ate.dev/substrate/internal/localca"
@@ -58,16 +57,23 @@ func TestActorJWTAlgorithm(t *testing.T) {
 			if out, err := runAteSetup(t, args...); err != nil {
 				t.Fatalf("ate-setup %s: %v\n%s", strings.Join(args, " "), err, out)
 			}
-			pool, err := localjwtauthority.Unmarshal(secretData(t, tc.namespace, "actor-id-jwt-pool", "pool"))
-			if err != nil {
-				t.Fatalf("unmarshaling the JWT pool: %v", err)
+			// The namespace is the test's own, so every pool in it is new.
+			pools := poolSecrets(t, tc.namespace)
+			if len(pools) == 0 {
+				t.Fatalf("ate-setup %s added no Secret with a pool", strings.Join(args, " "))
 			}
-			if len(pool.Authorities) == 0 {
-				t.Fatal("JWT pool has no authorities")
-			}
-			for _, a := range pool.Authorities {
-				if a.Algorithm != "ES384" {
-					t.Errorf("JWT pool authority %s uses %s, want ES384", a.ID, a.Algorithm)
+			for name, data := range pools {
+				pool, err := localjwtauthority.Unmarshal(data)
+				if err != nil {
+					t.Fatalf("%s: unmarshaling the JWT pool: %v", name, err)
+				}
+				if len(pool.Authorities) == 0 {
+					t.Errorf("%s: JWT pool has no authorities", name)
+				}
+				for _, a := range pool.Authorities {
+					if a.Algorithm != "ES384" {
+						t.Errorf("%s: JWT pool authority %s uses %s, want ES384", name, a.ID, a.Algorithm)
+					}
 				}
 			}
 		})
@@ -80,9 +86,8 @@ func TestActorJWTAlgorithm(t *testing.T) {
 		if err == nil || !strings.Contains(out, "ES384") {
 			t.Errorf("ate-setup with an unknown algorithm: error = %v, want a refusal naming ES384; output:\n%s", err, out)
 		}
-		_, err = kube.CoreV1().Secrets(namespace).Get(t.Context(), "actor-id-jwt-pool", metav1.GetOptions{})
-		if !apierrors.IsNotFound(err) {
-			t.Errorf("getting the JWT pool after a refused algorithm: error = %v, want NotFound", err)
+		if pools := poolSecrets(t, namespace); len(pools) != 0 {
+			t.Errorf("ate-setup created %d pool Secrets after refusing the algorithm", len(pools))
 		}
 	})
 }
@@ -102,12 +107,12 @@ func TestCAPoolsP384(t *testing.T) {
 	// Each command's pools are the Secrets it adds, so the test follows
 	// whatever pools upstream names or adds.
 	for _, sub := range []string{"actor-id-ca-pool", "egress-mitm-ca-pool", "podcertificate-controller-cas"} {
-		before := caPoolSecrets(t, namespace, podCertNamespace)
+		before := poolSecrets(t, namespace, podCertNamespace)
 		if out, err := runAteSetup(t, "create", sub, "--kubeconfig", kubeconfig, "--namespace", namespace); err != nil {
 			t.Fatalf("ate-setup create %s: %v\n%s", sub, err, out)
 		}
 		added := 0
-		for name, data := range caPoolSecrets(t, namespace, podCertNamespace) {
+		for name, data := range poolSecrets(t, namespace, podCertNamespace) {
 			if _, ok := before[name]; ok {
 				continue
 			}
@@ -140,7 +145,7 @@ func TestCAPoolsP384(t *testing.T) {
 
 // caPoolSecrets returns the "pool" data of every Secret in the namespaces,
 // keyed by namespace/name.
-func caPoolSecrets(t *testing.T, namespaces ...string) map[string][]byte {
+func poolSecrets(t *testing.T, namespaces ...string) map[string][]byte {
 	t.Helper()
 	pools := map[string][]byte{}
 	for _, ns := range namespaces {
