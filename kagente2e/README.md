@@ -94,8 +94,9 @@ record. kubelet rotates a busy container's log, so a pod that no longer has
 that record is logged and left out. If no pod has it, `install` skips, while
 `insecure` and `faults` fail, because their lanes exist only to check those
 flags.
-`forktest/TestStartupRecordLogged` fails if ateapi stops logging that record,
-so a rename can't turn the check into a permanent skip.
+`forktest/TestStartupRecordLogged` fails if ateapi's `main` stops calling
+the function that logs that record, or the message is renamed, so neither
+can turn the check into a permanent skip.
 
 ## Known defect: actors can't run with an insecure atelet
 

@@ -15,10 +15,12 @@
 package forktest
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 )
 
@@ -129,23 +131,59 @@ func TestStartupFlags(t *testing.T) {
 	}
 }
 
-// TestStartupRecordLogged guards AteapiStartupFlags against a renamed startup
-// record, which would make every pod look rotated and skip its callers.
+// TestStartupRecordLogged guards AteapiStartupFlags against a renamed or
+// uncalled startup record, which would make every pod look rotated and skip
+// its callers.
 //
 //	Scenario: ateapi still logs the startup record
 //	  Given cmd/ateapi/main.go
-//	  When its source is read
-//	  Then it logs a record with the message AteapiStartupFlags looks for
+//	  When its syntax tree is read
+//	  Then a function holds the message AteapiStartupFlags looks for
+//	  And main is, or calls, that function
 func TestStartupRecordLogged(t *testing.T) {
 	root, err := RepoRoot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	src, err := os.ReadFile(filepath.Join(root, "cmd", "ateapi", "main.go"))
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, "cmd", "ateapi", "main.go"), nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(src), strconv.Quote(startupRecord)) {
-		t.Errorf("cmd/ateapi/main.go no longer logs %q; update startupRecord in forktest.go to its startup flag record", startupRecord)
+	funcs := map[string]*ast.FuncDecl{}
+	logger := ""
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Body == nil {
+			continue
+		}
+		funcs[fn.Name.Name] = fn
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Value == strconv.Quote(startupRecord) {
+				logger = fn.Name.Name
+			}
+			return true
+		})
+	}
+	if logger == "" {
+		t.Fatalf("cmd/ateapi/main.go no longer logs %q; update startupRecord in forktest.go to its startup flag record", startupRecord)
+	}
+	if logger == "main" {
+		return
+	}
+	main, ok := funcs["main"]
+	if !ok {
+		t.Fatal("cmd/ateapi/main.go has no main function")
+	}
+	called := false
+	ast.Inspect(main.Body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == logger {
+				called = true
+			}
+		}
+		return true
+	})
+	if !called {
+		t.Errorf("cmd/ateapi/main.go: main no longer calls %s, which logs %q", logger, startupRecord)
 	}
 }
