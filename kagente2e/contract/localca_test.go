@@ -132,5 +132,14 @@ func p384Pool(t *testing.T) *localca.ConcretePool {
 	if err != nil {
 		t.Fatalf("Unmarshal: %v", err)
 	}
+	// Each subtest relies on a P-384 issuer, so a focused run still fails
+	// when KeyTypeECDSAP384 stops producing one.
+	pub, ok := pool.CAs[0].RootCertificate.PublicKey.(*ecdsa.PublicKey)
+	if !ok {
+		t.Fatalf("GenerateCA(KeyTypeECDSAP384) root key is %T, want ECDSA P-384", pool.CAs[0].RootCertificate.PublicKey)
+	}
+	if pub.Curve != elliptic.P384() {
+		t.Fatalf("GenerateCA(KeyTypeECDSAP384) root curve is %s, want P-384", pub.Curve.Params().Name)
+	}
 	return pool
 }
