@@ -112,10 +112,11 @@ spec:
         - "--ateapi-ca-file=/run/servicedns-ca/trust-bundle.pem"
         - "--ateapi-client-cert=/run/podidentity.podcert.ate.dev/credential-bundle.pem"
         - "--dns-egress-policy=enforce-in-atunnel"
-        {{- if and .Values.atenetEgress.catalog.enabled .Values.atenetEgress.catalog.staticHosts }}
+        {{- if .Values.atenetEgress.catalog.enabled }}
         # POC: names the egress gateway serves itself. No resolver knows them,
-        # so the sandbox DNS relay answers for them.
-        - "--worker-extra-arg=--dns-static-hosts={{ join "," .Values.atenetEgress.catalog.staticHosts }}"
+        # so the sandbox DNS relay answers for them. Keep them in step with
+        # the listener hostnames in atenet-egress.yaml.
+        - "--worker-extra-arg=--dns-static-hosts=llm.internal,mcp.internal"
         {{- end }}
         {{- range .Values.ateController.workerExtraArgs }}
         - {{ printf "--worker-extra-arg=%s" . | quote }}

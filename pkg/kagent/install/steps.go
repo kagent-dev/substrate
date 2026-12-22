@@ -196,8 +196,6 @@ func (in *Installer) substrateValues(ctx context.Context) (map[string]any, map[s
 	}
 	if in.opts.Postgres.Type == PostgresBundled {
 		forced["postgres"] = map[string]any{"clientCertificates": map[string]any{"enabled": true}}
-		// Only takes effect when the user enables the catalog.
-		forced["atenetEgress"] = map[string]any{"catalog": map[string]any{"clientCertificate": map[string]any{"enabled": true}}}
 	}
 	return nil, forced, nil
 }

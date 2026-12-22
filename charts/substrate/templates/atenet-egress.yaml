@@ -37,7 +37,7 @@ data:
     config:
       database:
         url: $AGW_DATABASE_URL
-        maxConnections: {{ .Values.atenetEgress.catalog.maxConnections }}
+        maxConnections: 4
       storage:
         mode: hybrid
 {{- end }}
@@ -331,7 +331,7 @@ spec:
           readOnly: true
         {{- end }}
 {{- if .Values.atenetEgress.catalog.enabled }}
-        {{- if .Values.atenetEgress.catalog.clientCertificate.enabled }}
+        {{- if .Values.postgres.clientCertificates.enabled }}
         - name: postgres
           mountPath: /run/postgres.podcert.ate.dev
           readOnly: true
@@ -410,16 +410,16 @@ spec:
       {{- end }}
       {{- end }}
 {{- if .Values.atenetEgress.catalog.enabled }}
-      {{- if .Values.atenetEgress.catalog.clientCertificate.enabled }}
+      {{- if .Values.postgres.clientCertificates.enabled }}
       - name: postgres
         projected:
           sources:
           - podCertificate:
               signerName: postgres.podcert.ate.dev/identity
               keyType: ECDSAP256
-              credentialBundlePath: {{ printf "%s.pem" .Values.atenetEgress.catalog.clientCertificate.username | quote }}
+              credentialBundlePath: agentgateway_user.pem
               userAnnotations:
-                postgres.podcert.ate.dev/username: {{ .Values.atenetEgress.catalog.clientCertificate.username | quote }}
+                postgres.podcert.ate.dev/username: agentgateway_user
       {{- end }}
       {{- with .Values.atenetEgress.catalog.credentialsSecret }}
       - name: catalog-secrets

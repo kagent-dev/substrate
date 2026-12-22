@@ -219,27 +219,16 @@ atenetEgress:
   catalog:
     enabled: false
     # Secret key with the PostgreSQL connection string for the gateway's login.
+    # postgres.clientCertificates.enabled also projects a certificate for
+    # agentgateway_user into the gateway.
     connectionStringSecretRef:
       name: agentgateway-postgres
       key: connectionString
-    maxConnections: 4
-    # Project a database login certificate for this user, when the connection
-    # string uses one.
-    clientCertificate:
-      enabled: false
-      username: agentgateway_user
     # Optional Secret with provider and MCP server credentials. Each key
     # becomes an environment variable in the gateway, for "$NAME" in a stored
     # model's apiKey, and a file under /run/catalog-secrets, for {file: ...}
     # in a stored MCP target. Keys must be valid environment variable names.
     credentialsSecret: ""
-    # Names the gateway serves the catalog under. They are in no DNS zone, so
-    # the sandbox DNS relay answers for them when a sandbox's egress policy
-    # allows the name. Keep them in step with the hostnames of the
-    # llm-internal and mcp-internal routes in templates/atenet-egress.yaml.
-    staticHosts:
-    - llm.internal
-    - mcp.internal
     # Pods allowed to call the config API. The API has no sign-in of its own,
     # so this is the only thing protecting it.
     apiClients:

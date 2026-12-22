@@ -54,8 +54,8 @@ func TestBundledPostgresPreparesTheGatewayCatalog(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := lookup(forced, "atenetEgress", "catalog", "clientCertificate", "enabled"); got != tc.want {
-			t.Errorf("%s: clientCertificate.enabled = %v, want %v", tc.postgres, got, tc.want)
+		if got := lookup(forced, "postgres", "clientCertificates", "enabled"); got != tc.want {
+			t.Errorf("%s: clientCertificates.enabled = %v, want %v", tc.postgres, got, tc.want)
 		}
 		if got := lookup(forced, "atenetEgress", "catalog", "enabled"); got != nil {
 			t.Errorf("%s: catalog.enabled = %v, want it left to the user", tc.postgres, got)

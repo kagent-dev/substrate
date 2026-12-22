@@ -15,11 +15,14 @@
 suite: Egress gateway catalog database access
 templates:
 - ate-system-networkpolicies.yaml
+- atenet-egress.yaml
+- ate-controller.yaml
 release:
   name: substrate
   namespace: ate-system
 tests:
 - it: admits only the API server to the bundled PostgreSQL by default
+  template: ate-system-networkpolicies.yaml
   documentSelector:
     path: metadata.name
     value: postgres
@@ -34,6 +37,7 @@ tests:
 - it: also admits the egress gateway when it keeps a catalog
   set:
     atenetEgress.catalog.enabled: true
+  template: ate-system-networkpolicies.yaml
   documentSelector:
     path: metadata.name
     value: postgres
@@ -47,3 +51,59 @@ tests:
       - podSelector:
           matchLabels:
             app: atenet-egress
+
+- it: gives the gateway its login certificate with the other database certificates
+  set:
+    atenetEgress.catalog.enabled: true
+    postgres.clientCertificates.enabled: true
+  template: atenet-egress.yaml
+  documentSelector:
+    path: kind
+    value: Deployment
+  asserts:
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: postgres
+        projected:
+          sources:
+          - podCertificate:
+              signerName: postgres.podcert.ate.dev/identity
+              keyType: ECDSAP256
+              credentialBundlePath: agentgateway_user.pem
+              userAnnotations:
+                postgres.podcert.ate.dev/username: agentgateway_user
+
+- it: projects no certificate when the connection strings use none
+  set:
+    atenetEgress.catalog.enabled: true
+    postgres.clientCertificates.enabled: false
+  template: atenet-egress.yaml
+  documentSelector:
+    path: kind
+    value: Deployment
+  asserts:
+  - notContains:
+      path: spec.template.spec.volumes
+      content:
+        name: postgres
+        projected:
+          sources:
+          - podCertificate:
+              signerName: postgres.podcert.ate.dev/identity
+              keyType: ECDSAP256
+              credentialBundlePath: agentgateway_user.pem
+              userAnnotations:
+                postgres.podcert.ate.dev/username: agentgateway_user
+
+- it: has the sandbox DNS relay answer for the catalog's names
+  set:
+    atenetEgress.catalog.enabled: true
+  template: ate-controller.yaml
+  documentSelector:
+    path: kind
+    value: Deployment
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].args
+      content: --worker-extra-arg=--dns-static-hosts=llm.internal,mcp.internal

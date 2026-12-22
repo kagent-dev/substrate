@@ -185,8 +185,8 @@ func (in *Installer) setupDatabase(ctx context.Context, _ func(string)) (string,
 }
 
 // bundledConnectionSecrets connect with pod certificates, which
-// postgres.clientCertificates.enabled projects into ate-api-server and
-// atenetEgress.catalog.clientCertificate.enabled into the egress gateway.
+// postgres.clientCertificates.enabled projects into ate-api-server and the
+// egress gateway.
 func bundledConnectionSecrets() []*corev1.Secret {
 	const tls = "sslmode=verify-full&sslrootcert=/run/servicedns.podcert.ate.dev/trust-bundle.pem"
 	conn := func(user string) string {

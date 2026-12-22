@@ -101,7 +101,7 @@ See `values.yaml` for the full set; the important keys:
 | `postgres.ownerRole` | `substrate_owner` | Role assumed by owner connections |
 | `preview` | `[]` | Preview gates for the API server, controller and workers, and atelet; set `[ExternalVolumes]` to enable external volume APIs and mounts; add `ActorIPv6` to give actors IPv6 (required on IPv6-only clusters) |
 | `postgres.schema` | `substrate` | Store the Substrate tables in this PostgreSQL schema |
-| `postgres.clientCertificates.enabled` | `false` | Project separate owner and runtime login certificates into the API server |
+| `postgres.clientCertificates.enabled` | `false` | Project separate owner and runtime login certificates into the API server, and the catalog login's into the egress gateway when `atenetEgress.catalog.enabled` |
 | `<component>.resources` | see `values.yaml` | Requests and limits for each container, e.g. `ateApi.resources` and `atenetRouter.agentgateway.resources` |
 | `atenetRouter.requestParking.budget` | `60s` | Total budget for actor resolution and resume retries |
 | `atenetRouter.requestTimeout` | `60s` | Timeout for each Substrate ingress API call, including actor resolution |
@@ -291,11 +291,9 @@ With `atenetEgress.catalog.enabled`, the egress gateway keeps its catalog of
 models and MCP servers in PostgreSQL. `hack/install-postgres.sh` and
 `kubectl ate install` prepare the bundled database for it: a certificate login
 and schema of its own, and the `agentgateway-postgres` connection Secret. The
-login has no access to Substrate's schema. To use the catalog there, set:
-
-- `atenetEgress.catalog.enabled=true`
-- `atenetEgress.catalog.clientCertificate.enabled=true`, which
-  `kubectl ate install` sets for you
+login has no access to Substrate's schema. To use the catalog there, set
+`atenetEgress.catalog.enabled=true`. The gateway signs in with a certificate when
+`postgres.clientCertificates.enabled` is set, as it is for a bundled database.
 
 A bundled database created before this setup existed needs
 `hack/install-postgres.sh` run once more before you enable the catalog; add
