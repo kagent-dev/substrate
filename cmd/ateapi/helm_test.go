@@ -32,7 +32,7 @@ import (
 )
 
 func TestHelmAPIServerFlags(t *testing.T) {
-	out, err := exec.CommandContext(t.Context(), "helm", "template", "test", "../../charts/substrate", "-n", "custom").CombinedOutput()
+	out, err := exec.CommandContext(t.Context(), "helm", "template", "test", "../../kagent-charts/substrate", "-n", "custom").CombinedOutput()
 	if err != nil {
 		t.Fatalf("render: %v\n%s", err, out)
 	}
@@ -66,7 +66,7 @@ func TestHelmAPIServerFlags(t *testing.T) {
 func TestHelmAPIServerConfigRollout(t *testing.T) {
 	render := func(t *testing.T, setting string) corev1.PodTemplateSpec {
 		t.Helper()
-		args := []string{"template", "test", "../../charts/substrate", "--show-only", "templates/ate-api-server.yaml"}
+		args := []string{"template", "test", "../../kagent-charts/substrate", "--show-only", "templates/ate-api-server.yaml"}
 		if setting != "" {
 			args = append(args, "--set", setting)
 		}
@@ -104,7 +104,7 @@ func TestHelmAPIServerConfigRollout(t *testing.T) {
 func TestHelmPreviewGates(t *testing.T) {
 	for _, gates := range []string{"", "ExternalVolumes", "ALL"} {
 		t.Run("preview="+gates, func(t *testing.T) {
-			args := []string{"template", "test", "../../charts/substrate", "-n", "custom"}
+			args := []string{"template", "test", "../../kagent-charts/substrate", "-n", "custom"}
 			if gates != "" {
 				args = append(args, "--set", "preview[0]="+gates)
 			}
@@ -151,7 +151,7 @@ func TestHelmPostgresCertificates(t *testing.T) {
 		{release: "team", namespace: "custom", external: true},
 	} {
 		t.Run(fmt.Sprintf("%s/%s/external=%t/certificates=%t", tc.release, tc.namespace, tc.external, tc.certificates), func(t *testing.T) {
-			args := []string{"template", tc.release, "../../charts/substrate", "-n", tc.namespace}
+			args := []string{"template", tc.release, "../../kagent-charts/substrate", "-n", tc.namespace}
 			if tc.certificates {
 				args = append(args, "--set", "postgres.clientCertificates.enabled=true")
 			}
@@ -166,7 +166,7 @@ func TestHelmPostgresCertificates(t *testing.T) {
 			if tc.release != "substrate" {
 				serviceAccount = tc.release + "-ate-api-server"
 			}
-			certOut, err := exec.CommandContext(t.Context(), "helm", "template", "substrate-podcert", "../../charts/substrate-podcert", "-n", "certificate-system", "--set", "postgresClientNamespace="+tc.namespace, "--set", "postgresClientServiceAccount="+serviceAccount).CombinedOutput()
+			certOut, err := exec.CommandContext(t.Context(), "helm", "template", "substrate-podcert", "../../kagent-charts/substrate-podcert", "-n", "certificate-system", "--set", "postgresClientNamespace="+tc.namespace, "--set", "postgresClientServiceAccount="+serviceAccount).CombinedOutput()
 			if err != nil {
 				t.Fatalf("render controller: %v\n%s", err, certOut)
 			}
@@ -276,7 +276,7 @@ func TestHelmPostgresCertificates(t *testing.T) {
 func TestHelmObjectStorePlugins(t *testing.T) {
 	for _, external := range []bool{false, true} {
 		t.Run(fmt.Sprintf("external=%t", external), func(t *testing.T) {
-			args := []string{"template", "test", "../../charts/substrate", "-n", "custom"}
+			args := []string{"template", "test", "../../kagent-charts/substrate", "-n", "custom"}
 			issuer := "https://test-idp.custom.svc"
 			if external {
 				issuer = "https://actors.example.com"
@@ -394,7 +394,7 @@ func TestHelmObjectStorePlugins(t *testing.T) {
 func TestHelmSandboxConfigParity(t *testing.T) {
 	for _, name := range []string{"sandboxconfig-gvisor.yaml", "sandboxconfig-validation.yaml"} {
 		t.Run(name, func(t *testing.T) {
-			out, err := exec.CommandContext(t.Context(), "helm", "template", "test", "../../charts/substrate", "--show-only", "templates/"+name).CombinedOutput()
+			out, err := exec.CommandContext(t.Context(), "helm", "template", "test", "../../kagent-charts/substrate", "--show-only", "templates/"+name).CombinedOutput()
 			if err != nil {
 				t.Fatalf("render: %v\n%s", err, out)
 			}

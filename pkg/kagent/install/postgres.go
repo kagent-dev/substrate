@@ -206,7 +206,7 @@ func (in *Installer) checkDatabaseSecrets(ctx context.Context, _ func(string)) (
 	for _, ref := range []struct{ name, key string }{{readWriteSecret, readWriteKey}, {ownerSecret, ownerKey}} {
 		s, err := in.kube.CoreV1().Secrets(SystemNamespace).Get(ctx, ref.name, metav1.GetOptions{})
 		if err != nil {
-			return "", fmt.Errorf("while reading secret %s/%s: %w; see charts/substrate/README.md for its format", SystemNamespace, ref.name, err)
+			return "", fmt.Errorf("while reading secret %s/%s: %w; see kagent-charts/substrate/README.md for its format", SystemNamespace, ref.name, err)
 		}
 		if len(s.Data[ref.key]) == 0 {
 			return "", fmt.Errorf("secret %s/%s has no %s key", SystemNamespace, ref.name, ref.key)

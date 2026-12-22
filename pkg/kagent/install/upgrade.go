@@ -131,7 +131,7 @@ func (in *Installer) checkVersions(_ context.Context, progress func(string)) (st
 		}
 		if cur == nil {
 			if r == ateletRelease {
-				return "", errors.New("release substrate-atelet isn't installed; if the substrate release runs atelet (atelet.enabled=true), reinstall as charts/substrate-atelet/README.md describes")
+				return "", errors.New("release substrate-atelet isn't installed; if the substrate release runs atelet (atelet.enabled=true), reinstall as kagent-charts/substrate-atelet/README.md describes")
 			}
 			return "", fmt.Errorf("release %s isn't installed; run kubectl ate install", r.name)
 		}

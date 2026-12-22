@@ -75,7 +75,7 @@ branch as an implicit side effect.
    agentgateway, while preserved upstream manifests may use Envoy. Translate
    applicable behavior without replacing the chart's dataplane. The render
    check excludes preserved manifests, so passing it alone does not establish
-   parity. Keep `charts/substrate-crds/templates` aligned with generated CRDs.
+   parity. Keep `kagent-charts/substrate-crds/templates` aligned with generated CRDs.
 4. Create exactly one sync merge commit on top of the recorded fork tip, using
    `git commit -s` with the configured human identity. Fold conflict resolutions
    and integration fixes into that commit with `git commit --amend -s`. Keep
@@ -146,7 +146,7 @@ checks rather than silently treating their absence as success. Use Go's default
 cache. For a narrow backport, follow the destination's required checks and add
 validation appropriate to the affected behavior.
 
-Use `.github/workflows/pr-workflow.yaml` and `.github/workflows/helm-e2e.yaml`
+Use `.github/workflows/pr-workflow.yaml` and `.github/workflows/kagent-helm-e2e.yaml`
 at the candidate revision to identify runtime coverage. Validate the fork's
 agentgateway configuration on both gVisor and microVM for runtime changes and
 release establishment. Local E2E uses task-owned resources and must not disrupt

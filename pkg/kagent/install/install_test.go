@@ -29,7 +29,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 
-	chartsfs "go.ate.dev/substrate/charts"
+	chartsfs "go.ate.dev/substrate/kagent-charts"
 )
 
 func TestMergeValues(t *testing.T) {

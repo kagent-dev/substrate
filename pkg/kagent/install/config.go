@@ -58,7 +58,7 @@ type ReleaseValues struct {
 }
 
 // Postgres configures the control plane's database. External uses the
-// connection Secrets described in charts/substrate/README.md.
+// connection Secrets described in kagent-charts/substrate/README.md.
 type Postgres struct {
 	Type PostgresType `json:"type,omitempty"`
 }
