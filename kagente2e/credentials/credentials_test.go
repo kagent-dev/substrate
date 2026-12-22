@@ -192,8 +192,15 @@ func TestKubernetesCredentialInjection(t *testing.T) {
 					body, err = io.ReadAll(resp.Body)
 					resp.Body.Close()
 					var result struct{ Status, Error string }
-					if err == nil && resp.StatusCode == http.StatusOK && json.Unmarshal(body, &result) == nil && result.Error == "" && result.Status == tc.want {
-						break
+					if err == nil && resp.StatusCode == http.StatusOK && json.Unmarshal(body, &result) == nil && result.Error == "" {
+						if result.Status == tc.want {
+							break
+						}
+						// Waiting for routes can't turn an accepted credential
+						// into a refused one.
+						if result.Status == "204" {
+							t.Fatalf("want origin status %s; the origin accepted the credential: %s", tc.want, body)
+						}
 					}
 				}
 				if time.Now().After(deadline) {

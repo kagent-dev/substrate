@@ -40,7 +40,9 @@ jobs:
           echo "::group::${module}"
           go -C "${module}" mod tidy -diff
           go -C "${module}" vet ./...
-          go -C "${module}" test -race ./...
+          # The tests read files outside the module, which Go's test cache
+          # doesn't track.
+          go -C "${module}" test -race -count=1 ./...
           echo "::endgroup::"
         done
   e2e-test:

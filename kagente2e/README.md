@@ -71,8 +71,8 @@ Each scenario is written in Given/When/Then form in its test's doc comment.
 | Worker pods request `ECDSAP384` pod certificates | `cmd/atecontroller/.../workerpool_apply.go` | `identity/TestWorkerIdentity` |
 | An injected actor JWT is ES384 and verifies against the IdP | `internal/localjwtauthority` | `identity/TestWorkerIdentity` |
 | A podidentity leaf is P-384 | `internal/podidentity/podidentity.go` | `identity/TestRouterClientCertificateP384` |
-| Suspending an actor frees its worker within 30 seconds | `UpdateActorAndRelease` in `controlapi/workflow_suspend.go`, `controlapi/worker.go`, `store/atepg/worker_assignment.go` | `workers/TestWorkerRelease` |
-| Deleting a running actor frees its worker within 30 seconds | `UpdateActorAndRelease` in `controlapi/workflow_delete.go` | `workers/TestWorkerRelease` |
+| Suspending an actor frees its worker within 30 seconds | Outcome only, see Gaps: `UpdateActorAndRelease` in `controlapi/workflow_suspend.go`, `controlapi/worker.go`, `store/atepg/worker_assignment.go` | `workers/TestWorkerRelease` |
+| Deleting a running actor frees its worker within 30 seconds | Outcome only, see Gaps: `UpdateActorAndRelease` in `controlapi/workflow_delete.go` | `workers/TestWorkerRelease` |
 | Namespace grant and default deny | `cmd/credential-provider/kubernetes-secrets/*.go` | `credentials/TestKubernetesCredentialInjection` |
 | A label selector admits a labeled Secret and refuses an unlabeled one or one with the wrong label value | `cmd/credential-provider/kubernetes-secrets/kubeprovider.go` | `credentials/TestKubernetesCredentialInjection` |
 | `kubectl ate status` lists every expected release, workload and Secret, all healthy | `pkg/kagent/install` | `install/TestKubectlAteStatus`, `install/status/TestProblems` |
@@ -112,17 +112,17 @@ and on demand.
 
 These Kagent blocks have no test here:
 
-- **The worker cache `Observe` call in `workflow_suspend.go`.** The cache also
-  watches the store, so without the call the worker is still freed, only a
-  little later. `workers` checks that the worker is freed within 30 seconds.
-  It doesn't measure how much sooner the call frees it.
-- **`UpdateActorAndRelease` on revert, crash, and worker deletion**
-  (`workflow_revert.go`, `crash.go`, `workflow_worker_delete.go`). The block
-  makes the actor update and the worker release one transaction. Upstream
-  makes the same two writes separately, and a cluster test sees the same end
-  state either way, so a fault test here couldn't fail on a revert. Those
-  paths share the release store call that `workers` exercises through suspend
-  and delete. The upstream controlapi and storecontract tests cover them.
+- **The `UpdateActorAndRelease` blocks and the worker cache `Observe` call**
+  (`workflow_suspend.go`, `workflow_delete.go`, `workflow_revert.go`,
+  `crash.go`, `workflow_worker_delete.go`, `controlapi/worker.go`,
+  `store/atepg/worker_assignment.go`). Upstream already releases the worker
+  in the actor's transaction. The blocks also return the released worker,
+  which only suspend uses, to apply it to the worker cache with `Observe`.
+  Upstream already applies a replica's own worker writes to its cache at
+  commit, so `Observe` only saves a goroutine hop, or recovers an event the
+  local channel dropped when full. No cluster test can tell these apart
+  without product hooks. `workers` checks that the release still works, and
+  passes without the blocks. The build checks the other callers.
 - **kubectl-ate's single error print (`root.go`) and `-` for stdin
   (`validation.go`).** CI passes the install config on stdin with `-c -`,
   so stdin is used but no test checks it.
@@ -143,7 +143,7 @@ These Kagent blocks have no test here:
 The contract tests run anywhere:
 
 ```sh
-go -C kagente2e test ./...
+go -C kagente2e test -count=1 ./...
 ```
 
 The E2E suites need a kind cluster set up as the `helm-e2e` workflow sets it
@@ -179,8 +179,9 @@ E2E_FAULTS=1 hack/fork/run-e2e.sh kagente2e ./faults -v
 CI finds fork test modules with `hack/fork/e2e-modules.sh` and runs each one:
 
 - `helm-e2e` / `fork-contract` checks that each module's `go.mod` is tidy,
-  then runs vet and `go test ./...`. Without `--e2e`, the cluster suites do
-  nothing.
+  then runs vet and `go test -count=1 ./...`. The tests read files outside
+  the module, which Go's test cache doesn't track. Without `--e2e`, the
+  cluster suites do nothing.
 - `helm-e2e` / `e2e-test (gvisor|microvm)` runs each module's cluster suites
   after the upstream suites, writing one JUnit file per module. They run before
   the egress credential suite, which resets the provider policy that

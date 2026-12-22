@@ -28,6 +28,8 @@ import (
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/internal/e2e"
 	"go.ate.dev/substrate/kagente2e/forktest"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // maxDeadline keeps the deadline well under the time kubelet takes to restart
@@ -56,7 +58,7 @@ func TestWorkflowDeadlineEndsHungResume(t *testing.T) {
 	}
 	ctx := t.Context()
 	var deadline time.Duration
-	for pod, flags := range forktest.AteapiStartupFlags(t, ctx, "actor-workflow-deadline") {
+	for pod, flags := range forktest.RequiredAteapiStartupFlags(t, ctx, "actor-workflow-deadline") {
 		d, err := loggedDuration(flags["actor-workflow-deadline"])
 		if err != nil || d <= 0 || d > maxDeadline {
 			t.Fatalf("precondition: %s logged actor-workflow-deadline=%q, want a duration up to %v", pod, flags["actor-workflow-deadline"], maxDeadline)
@@ -85,14 +87,22 @@ func TestWorkflowDeadlineEndsHungResume(t *testing.T) {
 	if err == nil {
 		t.Fatal("resume succeeded while atelet was paused; the fault was not injected")
 	}
+	// The deadline starts after the RPC does, so an earlier failure has some
+	// other cause.
+	if code := status.Code(err); code != codes.DeadlineExceeded || elapsed < deadline {
+		t.Fatalf("resume against a paused atelet ended after %v with %v; want DeadlineExceeded no sooner than the %v workflow deadline",
+			elapsed.Round(time.Millisecond), err, deadline)
+	}
 	if limit := deadline + slack; elapsed > limit {
 		t.Fatalf("resume against a paused atelet ended after %v with %v; the %v workflow deadline should have ended it within %v. "+
 			"Check the Kagent block in acquireActorLease (cmd/ateapi/internal/controlapi/workflow.go).", elapsed.Round(time.Second), err, deadline, limit)
 	}
 	t.Logf("resume against a paused atelet ended after %v: %v", elapsed.Round(time.Second), err)
 
-	err = forktest.WaitFor(ctx, 2*time.Minute, 3*time.Second, func() (bool, error) {
-		_, err := clients.SubstrateAPI.ResumeActor(ctx, req)
+	recoverCtx, cancelRecover := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancelRecover()
+	err = forktest.WaitFor(recoverCtx, 2*time.Minute, 3*time.Second, func() (bool, error) {
+		_, err := clients.SubstrateAPI.ResumeActor(recoverCtx, req)
 		return err == nil, err
 	})
 	if err != nil {

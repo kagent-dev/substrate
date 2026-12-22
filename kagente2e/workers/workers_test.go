@@ -39,9 +39,12 @@ var manifests = e2e.SubstrateFixtureManifests{
 // is only freed by some later sweep fails here.
 const releaseWait = 30 * time.Second
 
-// TestWorkerRelease covers the Kagent block in ateapi's suspend workflow
-// (workflow_suspend.go) that hands the released worker to the worker cache,
-// and the delete workflow's release of a running actor's worker.
+// TestWorkerRelease checks the outcome of the worker release that the Kagent
+// UpdateActorAndRelease blocks pass through (workflow_suspend.go,
+// workflow_delete.go). It passes without those blocks: upstream also releases
+// the worker in the actor's write and applies it to the cache at commit. It
+// fails if a sync breaks the release, for example in a conflicted merge of
+// those callers.
 //
 //	Scenario: suspending an actor frees its worker
 //	  Given a pool with one worker that fits one actor, and actor A RUNNING on it

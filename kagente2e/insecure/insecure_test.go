@@ -48,7 +48,7 @@ func TestInsecureAteletLifecycle(t *testing.T) {
 		t.Skip("needs an install with ateapi --atelet-insecure and atelet --grpc-insecure; set E2E_ATELET_INSECURE=1")
 	}
 	ctx := t.Context()
-	for pod, flags := range forktest.AteapiStartupFlags(t, ctx, "atelet-insecure") {
+	for pod, flags := range forktest.RequiredAteapiStartupFlags(t, ctx, "atelet-insecure") {
 		if got := flags["atelet-insecure"]; got != "true" {
 			t.Fatalf("precondition: %s logged atelet-insecure=%q, want true", pod, got)
 		}

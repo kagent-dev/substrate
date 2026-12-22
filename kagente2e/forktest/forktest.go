@@ -92,6 +92,20 @@ func modulePath(gomod string) string {
 // when no pod has it.
 func AteapiStartupFlags(t *testing.T, ctx context.Context, keys ...string) map[string]map[string]string {
 	t.Helper()
+	return ateapiStartupFlags(t, ctx, t.Skipf, keys)
+}
+
+// RequiredAteapiStartupFlags is AteapiStartupFlags for a lane that installs
+// its own cluster just before the test, where ateapi's log can't have rotated
+// yet. It fails, rather than skips, when no pod has the startup record, so
+// the lane can't pass without checking its install.
+func RequiredAteapiStartupFlags(t *testing.T, ctx context.Context, keys ...string) map[string]map[string]string {
+	t.Helper()
+	return ateapiStartupFlags(t, ctx, t.Fatalf, keys)
+}
+
+func ateapiStartupFlags(t *testing.T, ctx context.Context, none func(format string, args ...any), keys []string) map[string]map[string]string {
+	t.Helper()
 	clients := e2e.GetClients()
 	ns := e2e.SystemNamespace()
 	pods, err := clients.K8s.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{})
@@ -122,7 +136,7 @@ func AteapiStartupFlags(t *testing.T, ctx context.Context, keys ...string) map[s
 		t.Fatalf("no running %s pods in %s", deployment, ns)
 	}
 	if len(out) == 0 {
-		t.Skipf("no running %s pod in %s still has its %q log record", deployment, ns, startupRecord)
+		none("no running %s pod in %s still has its %q log record", deployment, ns, startupRecord)
 	}
 	return out
 }

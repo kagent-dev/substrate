@@ -32,7 +32,8 @@ import (
 // connections open but answers nothing, as a hung atelet would. It needs kind:
 // each node is a docker container named after the node. The returned function
 // resumes atelet with SIGCONT and is safe to call more than once; it also runs
-// when t ends.
+// when t ends. It fails t if a paused process that still exists can't be
+// resumed, and a later call retries it.
 //
 // kubelet restarts a paused atelet after its liveness probe fails three times
 // 10 seconds apart and the 30-second termination grace period runs out, since
@@ -48,18 +49,17 @@ func PauseAtelet(t *testing.T, ctx context.Context) (resume func()) {
 	}
 	type process struct{ node, pid string }
 	var paused []process
-	resumed := false
 	resume = func() {
-		if resumed {
-			return
-		}
-		resumed = true
+		var failed []process
 		for _, p := range paused {
+			out, err := nodeExec(p.node, "kill", "-CONT", p.pid)
 			// kubelet may already have restarted atelet, leaving no such process.
-			if out, err := nodeExec(p.node, "kill", "-CONT", p.pid); err != nil {
-				t.Logf("resuming atelet pid %s on %s: %v: %s", p.pid, p.node, err, out)
+			if err != nil && !strings.Contains(out, "No such process") {
+				t.Errorf("resuming atelet pid %s on %s: %v: %s", p.pid, p.node, err, out)
+				failed = append(failed, p)
 			}
 		}
+		paused = failed
 	}
 	t.Cleanup(resume)
 	for _, pod := range pods.Items {
