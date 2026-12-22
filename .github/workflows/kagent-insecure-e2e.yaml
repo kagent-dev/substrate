@@ -94,7 +94,7 @@ jobs:
     - name: Run Kagent insecure E2E tests
       env:
         E2E_JUNIT_FILE: ${{ github.workspace }}/_artifacts/kagent-insecure.xml
-      run: kagente2e/run-e2e.sh ./insecure -v -args --no-color
+      run: kagente2e/run-e2e.sh ./insecure -v -args --no-color --preview=ALL
     - name: Require every lane to have run tests
       if: always()
       run: |
