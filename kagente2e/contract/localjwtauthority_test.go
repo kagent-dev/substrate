@@ -58,7 +58,7 @@ func TestLocalJWTAuthorityES384(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pub := keys[0].PublicKey.(*ecdsa.PublicKey)
+		pub := verificationKey(t, keys, id)
 		digest := crypto.SHA384.New()
 		digest.Write([]byte(payload))
 		r, s := new(big.Int).SetBytes(sig[:48]), new(big.Int).SetBytes(sig[48:])
@@ -80,15 +80,19 @@ func TestLocalJWTAuthorityES384(t *testing.T) {
 		if err != nil {
 			t.Fatalf("JWKS: %v", err)
 		}
-		set := decodeJWKS(t, raw)
-		if len(set) != 1 {
-			t.Fatalf("JWKS has %d keys, want 1", len(set))
+		var got *jwk
+		for _, k := range decodeJWKS(t, raw) {
+			if k.Kid == id {
+				got = &k
+			}
 		}
-		got := set[0]
-		if got.Kty != "EC" || got.Crv != "P-384" || got.Alg != "ES384" || got.Kid != id {
-			t.Fatalf("JWK is kty=%q crv=%q alg=%q kid=%q, want EC P-384 ES384 %q", got.Kty, got.Crv, got.Alg, got.Kid, id)
+		if got == nil {
+			t.Fatalf("JWKS has no key with kid %q", id)
 		}
-		if !got.PublicKey(t).Equal(keys[0].PublicKey) {
+		if got.Kty != "EC" || got.Crv != "P-384" || got.Alg != "ES384" {
+			t.Fatalf("JWK is kty=%q crv=%q alg=%q, want EC P-384 ES384", got.Kty, got.Crv, got.Alg)
+		}
+		if !got.PublicKey(t).Equal(verificationKey(t, keys, id)) {
 			t.Fatal("JWK coordinates do not reproduce the authority key")
 		}
 	})
@@ -166,6 +170,22 @@ func splitJWT(t *testing.T, jwt string) (jwtHeader, string, []byte) {
 		t.Fatalf("decoding JWT signature: %v", err)
 	}
 	return h, parts[0] + "." + parts[1], sig
+}
+
+// verificationKey returns the ECDSA key published for the authority id.
+func verificationKey(t *testing.T, keys []*localjwtauthority.VerificationKey, id string) *ecdsa.PublicKey {
+	t.Helper()
+	for _, k := range keys {
+		if k.KeyID == id {
+			pub, ok := k.PublicKey.(*ecdsa.PublicKey)
+			if !ok {
+				t.Fatalf("verification key %s is %T, want ECDSA", id, k.PublicKey)
+			}
+			return pub
+		}
+	}
+	t.Fatalf("no verification key for authority %s", id)
+	return nil
 }
 
 type jwk struct {

@@ -99,38 +99,62 @@ func TestCAPoolsP384(t *testing.T) {
 	const namespace, podCertNamespace = "ca-pools", "podcertificate-controller-system"
 	createNamespace(t, namespace)
 	createNamespace(t, podCertNamespace)
+	// Each command's pools are the Secrets it adds, so the test follows
+	// whatever pools upstream names or adds.
 	for _, sub := range []string{"actor-id-ca-pool", "egress-mitm-ca-pool", "podcertificate-controller-cas"} {
+		before := caPoolSecrets(t, namespace, podCertNamespace)
 		if out, err := runAteSetup(t, "create", sub, "--kubeconfig", kubeconfig, "--namespace", namespace); err != nil {
 			t.Fatalf("ate-setup create %s: %v\n%s", sub, err, out)
 		}
-	}
-	for _, s := range []struct{ namespace, name string }{
-		{namespace, "actor-id-ca-pool"},
-		{namespace, "egress-mitm-ca-pool"},
-		{podCertNamespace, "service-dns-ca-pool"},
-		{podCertNamespace, "pod-identity-ca-pool"},
-		{podCertNamespace, "postgres-ca-pool"},
-	} {
-		t.Run(s.name, func(t *testing.T) {
-			pool, err := localca.Unmarshal(secretData(t, s.namespace, s.name, "pool"))
-			if err != nil {
-				t.Fatalf("unmarshaling the CA pool: %v", err)
+		added := 0
+		for name, data := range caPoolSecrets(t, namespace, podCertNamespace) {
+			if _, ok := before[name]; ok {
+				continue
 			}
-			if len(pool.CAs) == 0 {
-				t.Fatal("CA pool is empty")
-			}
-			for _, ca := range pool.CAs {
-				key, ok := ca.RootCertificate.PublicKey.(*ecdsa.PublicKey)
-				if !ok {
-					t.Errorf("CA %s root key is %T, want ECDSA P-384", ca.ID, ca.RootCertificate.PublicKey)
-					continue
+			added++
+			t.Run(sub+"/"+name, func(t *testing.T) {
+				pool, err := localca.Unmarshal(data)
+				if err != nil {
+					t.Fatalf("unmarshaling the CA pool: %v", err)
 				}
-				if key.Curve != elliptic.P384() {
-					t.Errorf("CA %s root curve = %s, want P-384", ca.ID, key.Curve.Params().Name)
+				if len(pool.CAs) == 0 {
+					t.Fatal("CA pool is empty")
 				}
-			}
-		})
+				for _, ca := range pool.CAs {
+					key, ok := ca.RootCertificate.PublicKey.(*ecdsa.PublicKey)
+					if !ok {
+						t.Errorf("CA %s root key is %T, want ECDSA P-384", ca.ID, ca.RootCertificate.PublicKey)
+						continue
+					}
+					if key.Curve != elliptic.P384() {
+						t.Errorf("CA %s root curve = %s, want P-384", ca.ID, key.Curve.Params().Name)
+					}
+				}
+			})
+		}
+		if added == 0 {
+			t.Errorf("ate-setup create %s added no Secret with a CA pool", sub)
+		}
 	}
+}
+
+// caPoolSecrets returns the "pool" data of every Secret in the namespaces,
+// keyed by namespace/name.
+func caPoolSecrets(t *testing.T, namespaces ...string) map[string][]byte {
+	t.Helper()
+	pools := map[string][]byte{}
+	for _, ns := range namespaces {
+		list, err := kube.CoreV1().Secrets(ns).List(t.Context(), metav1.ListOptions{})
+		if err != nil {
+			t.Fatalf("listing Secrets in %s: %v", ns, err)
+		}
+		for _, s := range list.Items {
+			if data, ok := s.Data["pool"]; ok {
+				pools[ns+"/"+s.Name] = data
+			}
+		}
+	}
+	return pools
 }
 
 // TestPublishReleaseImagesSourceURL covers the Kagent --source-url blocks in
@@ -148,14 +172,16 @@ func TestPublishReleaseImagesSourceURL(t *testing.T) {
 	const source = "https://example.invalid/fork/substrate"
 	bin := t.TempDir()
 	argsFile := filepath.Join(bin, "args")
+	// Only a build is recorded and stopped; preflight calls such as
+	// "buildx version" succeed.
 	docker := `#!/usr/bin/env bash
-# ate-setup checks for the buildx plugin before it builds.
-if [ "${1:-} ${2:-}" = "buildx version" ]; then
-  exit 0
-fi
-printf '%s\n' "$@" >"${DOCKER_ARGS_FILE}"
-# Stop before any build or registry access.
-exit 17
+for arg in "$@"; do
+  if [ "$arg" = build ]; then
+    printf '%s\n' "$@" >"${DOCKER_ARGS_FILE}"
+    exit 17
+  fi
+done
+exit 0
 `
 	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(docker), 0o755); err != nil {
 		t.Fatal(err)
@@ -178,7 +204,7 @@ exit 17
 		}
 		args, err := os.ReadFile(argsFile)
 		if err != nil {
-			t.Fatalf("reading docker's arguments, so the fake docker never ran: %v; output:\n%s", err, out)
+			t.Fatalf("reading docker's arguments, so ate-setup never asked docker to build: %v; output:\n%s", err, out)
 		}
 		want := "org.opencontainers.image.source=" + source
 		lines := strings.Split(string(args), "\n")
@@ -200,7 +226,7 @@ exit 17
 			t.Errorf("ate-setup publish release-images with no source: error = %v, want one naming --source-url; output:\n%s", err, out)
 		}
 		if _, err := os.Stat(argsFile); !os.IsNotExist(err) {
-			t.Errorf("docker ran with an empty --source-url")
+			t.Errorf("docker was asked to build with an empty --source-url")
 		}
 	})
 }

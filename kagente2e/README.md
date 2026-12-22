@@ -81,7 +81,7 @@ Each scenario is written in Given/When/Then form in its test's doc comment.
 | `kubectl ate status` lists every expected release, workload and Secret, all healthy | `pkg/kagent/install` | `install/TestKubectlAteStatus`, `install/status/TestProblems` |
 | `kubectl ate admin` defaults to P-384 and ES384 | `cmd/kubectl-ate/internal/cmd/admin.go` | `install/TestAdminPoolDefaults` |
 | ateapi's `--actor-workflow-deadline` flag defaults to 5m | the flag in `cmd/ateapi/main.go` | `install/TestActorWorkflowDeadlineDefault` |
-| Resume, suspend and resume work without TLS | `cmd/ateapi/main.go`, `controlapi/dialer.go`, `cmd/atelet/main.go` | `insecure/TestInsecureAteletLifecycle` |
+| Resume, suspend and resume work without TLS | Not proven: fails on the fork today, see Known defect: `cmd/ateapi/main.go`, `controlapi/dialer.go`, `cmd/atelet/main.go` | `insecure/TestInsecureAteletLifecycle` |
 | A resume against a hung atelet ends at the workflow deadline, and the actor resumes once atelet answers | `acquireActorLease` in `controlapi/workflow.go`, and the deadline's path from `cmd/ateapi/main.go` through `server/server.go` and `controlapi/service.go` | `faults/TestWorkflowDeadlineEndsHungResume` |
 
 `forktest/TestE2EModules` checks the harness rather than a block. CI finds
