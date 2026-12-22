@@ -55,6 +55,10 @@ Each scenario is written in Given/When/Then form in its test's doc comment.
 | SEC 1 and PKCS#8 EC keys load from a credential bundle | `internal/credbundle` | `contract/TestCredBundleECKeys` |
 | Pod identity requests use a P-384 key | `internal/podidentity/podidentity.go` | `contract/TestPodIdentityP384` |
 | Every podCertificate projection in `manifests/` requests `ECDSAP384` | `manifests/ate-install/**/*.yaml`, `manifests/egress-credential-injection/*.yaml` | `contract/TestManifestPodCertificatesP384` |
+| agentgateway refuses a repeated `ate-target-actor` header on every actor route | `manifests/ate-install/components/agentgateway{,-static-mtls}/configmap.yaml` | `contract/TestAgentgatewayRejectsDuplicateActorHeader` |
+| Egress agentgateway mints P-384 leaves | `manifests/ate-install/components/agentgateway/kustomization.yaml` | `contract/TestAgentgatewayEgressCurveP384` |
+| Postgres prefers `X25519MLKEM768` key exchange | `manifests/ate-install/postgres/postgres.yaml`, `manifests/ate-install/postgres-size10/postgres-config-patch.yaml` | `contract/TestPostgresPostQuantumKeyExchange` |
+| Egress Envoy reaches origins over TLS 1.3 | `manifests/ate-install/atenet-egress.yaml` | `contract/TestEgressUpstreamTLS13` |
 | Every installed CA pool is P-384 | `internal/localca`, `pkg/kagent/install` | `identity/TestCAPoolsP384` |
 | The IdP publishes the active ES384 key | `internal/localjwtauthority` | `identity/TestActorJWTIssuerES384` |
 | Worker pods request `ECDSAP384` pod certificates | `cmd/atecontroller/.../workerpool_apply.go` | `identity/TestWorkerIdentity` |
@@ -114,7 +118,16 @@ These Kagent blocks have no test here:
 - **kubectl-ate's single error print (`root.go`) and `-` for stdin
   (`validation.go`).** CI passes the install config on stdin with `-c -`,
   so stdin is used but no test checks it.
-- **ate-setup steps.** CI installs with `kubectl ate`, not ate-setup.
+- **ate-setup.** CI installs with `kubectl ate`, not ate-setup, so nothing
+  here runs its blocks: the `--source-url` image label (`publish.go`,
+  `images/release.go`), the ES384 default and validation of
+  `actorJWT.algorithm` (`config/setting.go`, `config/load.go`), P-384 CA
+  pools (`steps/create.go`), and the CSI driver's pod certificate key type
+  (`steps/csi.go`). `cmd/ate-setup` is under `cmd/`, so its internal packages
+  can't be imported from here.
+- **Key types outside `manifests/`** (`demos/egress/test-egress.sh`,
+  `hack/third_party/csi-driver-host-path/deploy/csi-hostpath-testing.yaml`).
+  These are demo and development files that no install uses.
 - **The Envoy TLS maximum in `cmd/atenet/internal/router/xds.go`.** CI runs
   the agentgateway dataplane.
 - **The egress broker's key in `internal/atunnel/egress/credential.go`.**
