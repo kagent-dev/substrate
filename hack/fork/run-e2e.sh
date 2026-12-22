@@ -14,19 +14,28 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Runs the kagente2e suites against a kind cluster, as hack/run-e2e-kind.sh does
-# for the upstream suites.
+# Runs a fork test module's suites against a kind cluster, as
+# hack/run-e2e-kind.sh does for the upstream suites.
 #
-# Usage: kagente2e/run-e2e.sh [packages...] [go-test-flags] [-args [e2e-flags]]
+# Usage: hack/fork/run-e2e.sh <module-dir> [packages...] [go-test-flags] [-args [e2e-flags]]
 #
-# Packages default to every e2e suite except ./insecure, which needs its own
-# install (see README.md). The contract tests need no cluster; run them with
-# `go -C kagente2e test ./contract/...`.
+# <module-dir> is one of the directories hack/fork/e2e-modules.sh prints.
+# Packages default to every package whose tests import
+# go.ate.dev/substrate/kagente2e/forktest: the suites that need a cluster.
+# Suites that need a different install skip themselves. Tests that need no
+# cluster run without this script: `go -C <module-dir> test ./...`.
 
 set -o errexit -o nounset -o pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
-cd "${ROOT}/kagente2e"
+if [[ "$#" -eq 0 || ! -f "${ROOT}/${1:-}/go.mod" ]]; then
+	echo "usage: hack/fork/run-e2e.sh <module-dir> [packages...] [go-test-flags] [-args [e2e-flags]]" >&2
+	echo "module directories: $("${ROOT}/hack/fork/e2e-modules.sh" | tr '\n' ' ')" >&2
+	exit 1
+fi
+MODULE="$1"
+shift
+cd "${ROOT}/${MODULE}"
 
 export NO_DEV_ENV="true"
 export KO_DOCKER_REPO="${KO_DOCKER_REPO:-localhost:5001}"
@@ -42,7 +51,14 @@ while [[ "$#" -gt 0 && "$1" == ./* ]]; do
 	shift
 done
 if [[ "${#packages[@]}" -eq 0 ]]; then
-	packages=(./credentials ./identity ./install ./workers)
+	while IFS= read -r pkg; do
+		packages+=("${pkg}")
+	done < <(go list -f '{{.ImportPath}} {{join .TestImports " "}} {{join .XTestImports " "}}' ./... |
+		awk '/ go\.ate\.dev\/substrate\/kagente2e\/forktest( |$)/ {print $1}')
+	if [[ "${#packages[@]}" -eq 0 ]]; then
+		echo "hack/fork/run-e2e.sh: no package in ${MODULE} imports forktest in its tests" >&2
+		exit 1
+	fi
 fi
 
 go_test_args=()
@@ -66,7 +82,7 @@ test_argv+=(-args --e2e --kube-context "${KUBECTL_CONTEXT}")
 test_argv+=(${e2e_args[@]+"${e2e_args[@]}"})
 
 if [[ -z "${E2E_JUNIT_FILE:-}" && "${CI:-}" == "true" ]]; then
-	echo "kagente2e/run-e2e.sh: E2E_JUNIT_FILE must be set when CI=true." >&2
+	echo "hack/fork/run-e2e.sh: E2E_JUNIT_FILE must be set when CI=true." >&2
 	exit 1
 fi
 

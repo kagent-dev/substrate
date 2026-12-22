@@ -24,7 +24,7 @@ import (
 
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/internal/e2e"
-	"go.ate.dev/substrate/kagente2e/internal/testenv"
+	"go.ate.dev/substrate/kagente2e/forktest"
 )
 
 // TestInsecureAteletLifecycle covers the Kagent blocks that let ateapi dial
@@ -45,7 +45,7 @@ func TestInsecureAteletLifecycle(t *testing.T) {
 		t.Skip("needs an install with ateapi --atelet-insecure and atelet --grpc-insecure; set E2E_ATELET_INSECURE=1")
 	}
 	ctx := t.Context()
-	for pod, flags := range testenv.AteapiStartupFlags(t, ctx, "atelet-insecure") {
+	for pod, flags := range forktest.AteapiStartupFlags(t, ctx, "atelet-insecure") {
 		if got := flags["atelet-insecure"]; got != "true" {
 			t.Fatalf("precondition: %s logged atelet-insecure=%q, want true", pod, got)
 		}
@@ -53,7 +53,7 @@ func TestInsecureAteletLifecycle(t *testing.T) {
 
 	clients := e2e.GetClients()
 	atespace, template := e2e.DeployProbe(t, "insecure", e2e.WithoutGoldenSnapshot())
-	ref := testenv.CreateActor(t, ctx, atespace, "lifecycle", template.GetMetadata().GetName())
+	ref := forktest.CreateActor(t, ctx, atespace, "lifecycle", template.GetMetadata().GetName())
 	for i, step := range []string{"resume", "suspend", "resume"} {
 		var err error
 		if step == "resume" {

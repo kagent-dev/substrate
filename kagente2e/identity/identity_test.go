@@ -44,7 +44,7 @@ import (
 	"go.ate.dev/substrate/internal/localjwtauthority"
 	"go.ate.dev/substrate/internal/portforward"
 	"go.ate.dev/substrate/internal/resources"
-	"go.ate.dev/substrate/kagente2e/internal/testenv"
+	"go.ate.dev/substrate/kagente2e/forktest"
 )
 
 const podCertNamespace = "podcertificate-controller-system"
@@ -167,7 +167,7 @@ func TestWorkerIdentity(t *testing.T) {
 	t.Run("an injected actor JWT is ES384 and verifies against the IdP", func(t *testing.T) {
 		const header = "X-Actor-Token"
 		host := echo.SvcName()
-		ref := testenv.CreateActor(t, ctx, atespace, "identity-jwt", template.GetMetadata().GetName())
+		ref := forktest.CreateActor(t, ctx, atespace, "identity-jwt", template.GetMetadata().GetName())
 		rule := e2e.EgressAllowHTTP(host, host+".cluster.local")
 		rule.Http.Effects = &ateapi.HttpRuleEffects{ReplaceHeaders: []*ateapi.CredentialHeader{{
 			Header:   header,
@@ -307,7 +307,7 @@ func fetchInjectedHeader(t *testing.T, ctx context.Context, ref *ateapi.ObjectRe
 	path := "/fetch?roots=system&url=" + url.QueryEscape(origin) + "&header=" + url.QueryEscape(header+":placeholder")
 	actor := resources.ActorRef{Atespace: ref.GetAtespace(), Name: ref.GetName()}
 	var last string
-	err = testenv.WaitFor(ctx, 90*time.Second, 2*time.Second, func() (bool, error) {
+	err = forktest.WaitFor(ctx, 90*time.Second, 2*time.Second, func() (bool, error) {
 		resp, err := rc.Get(ctx, actor, path)
 		if err != nil {
 			return false, err

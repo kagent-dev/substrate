@@ -26,7 +26,7 @@ import (
 
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/internal/e2e"
-	"go.ate.dev/substrate/kagente2e/internal/testenv"
+	"go.ate.dev/substrate/kagente2e/forktest"
 )
 
 var manifests = e2e.SubstrateFixtureManifests{
@@ -75,8 +75,8 @@ func TestWorkerRelease(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			first := testenv.CreateActor(t, ctx, atespace, tc.prefix+"-first", template)
-			second := testenv.CreateActor(t, ctx, atespace, tc.prefix+"-second", template)
+			first := forktest.CreateActor(t, ctx, atespace, tc.prefix+"-first", template)
+			second := forktest.CreateActor(t, ctx, atespace, tc.prefix+"-second", template)
 
 			if _, err := e2e.ResumeActorAwaitCapacity(t, ctx, clients, &ateapi.ResumeActorRequest{Actor: first}); err != nil {
 				t.Fatalf("ResumeActor %s: %v", first.GetName(), err)
@@ -92,7 +92,7 @@ func TestWorkerRelease(t *testing.T) {
 			tc.stop(t, first)
 
 			start := time.Now()
-			if err := testenv.WaitFor(ctx, releaseWait, time.Second, func() (bool, error) {
+			if err := forktest.WaitFor(ctx, releaseWait, time.Second, func() (bool, error) {
 				_, err := clients.SubstrateAPI.ResumeActor(ctx, &ateapi.ResumeActorRequest{Actor: second})
 				switch status.Code(err) {
 				case codes.OK:

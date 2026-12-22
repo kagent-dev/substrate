@@ -7,6 +7,7 @@ toolchain go1.27.5
 require (
 	github.com/stretchr/testify v1.12.1
 	go.ate.dev/substrate v0.0.0
+	golang.org/x/mod v0.42.0
 	google.golang.org/grpc v1.85.0
 	k8s.io/api v0.38.0-beta.0
 	k8s.io/apimachinery v0.38.0-beta.0

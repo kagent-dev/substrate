@@ -27,6 +27,7 @@ on:
     - cmd/atelet/main.go
     - cmd/ateapi/internal/controlapi/**
     - kagente2e/**
+    - hack/fork/run-e2e.sh
     - .github/scripts/helm-e2e/install.sh
     - .github/workflows/kagent-insecure-e2e.yaml
 permissions:
@@ -94,7 +95,7 @@ jobs:
     - name: Run Kagent insecure E2E tests
       env:
         E2E_JUNIT_FILE: ${{ github.workspace }}/_artifacts/kagent-insecure.xml
-      run: kagente2e/run-e2e.sh ./insecure -v -args --no-color --preview=ALL
+      run: hack/fork/run-e2e.sh kagente2e ./insecure -v -args --no-color --preview=ALL
     - name: Require every lane to have run tests
       if: always()
       run: |

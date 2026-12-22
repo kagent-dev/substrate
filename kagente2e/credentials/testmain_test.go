@@ -17,7 +17,7 @@ package credentials
 import (
 	"testing"
 
-	"go.ate.dev/substrate/kagente2e/internal/testenv"
+	"go.ate.dev/substrate/kagente2e/forktest"
 )
 
-func TestMain(m *testing.M) { testenv.Main(m) }
+func TestMain(m *testing.M) { forktest.Main(m) }

@@ -35,6 +35,7 @@ doc comment names the block.
 
 | Package | Needs a cluster | What it covers |
 |---|---|---|
+| `forktest` | no | the harness the suites share |
 | `contract` | no | `internal/` packages called in process: localca, localjwtauthority, credbundle, podidentity |
 | `identity` | yes | installed CA pools, the actor JWT pool and IdP JWKS, worker pod certificates, injected actor JWTs, podidentity leaves |
 | `workers` | yes | a suspended or deleted actor frees its worker |
@@ -100,31 +101,37 @@ These Kagent blocks have no test here:
 The contract tests run anywhere:
 
 ```sh
-go -C kagente2e test ./contract/...
+go -C kagente2e test ./...
 ```
 
 The E2E suites need a kind cluster set up as the `helm-e2e` workflow sets it
-up. That means `.github/scripts/helm-e2e/install.sh`, which applies
-`credentials/values.yaml`, and the agentgateway dataplane:
+up. That means `.github/scripts/helm-e2e/install.sh`, which applies every fork
+suite's `values.yaml`, and the agentgateway dataplane:
 
 ```sh
-E2E_ATENET_DATAPLANE=agentgateway kagente2e/run-e2e.sh -v -args --no-color
-kagente2e/run-e2e.sh ./workers -v -run TestWorkerRelease
+E2E_ATENET_DATAPLANE=agentgateway hack/fork/run-e2e.sh kagente2e -v -args --no-color
+hack/fork/run-e2e.sh kagente2e ./workers -v -run TestWorkerRelease
 ```
 
-`insecure` needs its own install. `kagent-insecure-e2e.yaml` runs it every
-night, and on PRs that touch the insecure code paths:
+By default `hack/fork/run-e2e.sh` runs every package whose tests import
+`forktest`. `insecure` skips itself there. It needs its own install, which
+`kagent-insecure-e2e.yaml` runs every night and on PRs that touch the insecure
+code paths:
 
 ```sh
 INSECURE=1 .github/scripts/helm-e2e/install.sh
-E2E_ATELET_INSECURE=1 kagente2e/run-e2e.sh ./insecure -v
+E2E_ATELET_INSECURE=1 hack/fork/run-e2e.sh kagente2e ./insecure -v
 ```
 
 ## CI
 
-- `helm-e2e` / `kagent-contract` checks that `go.mod` is tidy, then runs vet
-  and the contract tests.
-- `helm-e2e` / `e2e-test (gvisor|microvm)` runs the E2E suites after the
-  upstream suites and before the egress credential suite. That suite resets
-  the provider policy that `credentials` relies on.
+CI finds fork test modules with `hack/fork/e2e-modules.sh` and runs each one:
+
+- `helm-e2e` / `fork-contract` checks that each module's `go.mod` is tidy,
+  then runs vet and `go test ./...`. Without `--e2e`, the cluster suites do
+  nothing.
+- `helm-e2e` / `e2e-test (gvisor|microvm)` runs each module's cluster suites
+  after the upstream suites, writing one JUnit file per module. They run before
+  the egress credential suite, which resets the provider policy that
+  `credentials` relies on.
 - `kagent-insecure-e2e` runs the insecure lane.

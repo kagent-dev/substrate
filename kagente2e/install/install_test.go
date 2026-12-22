@@ -31,7 +31,7 @@ import (
 	"go.ate.dev/substrate/internal/e2e"
 	"go.ate.dev/substrate/internal/localca"
 	"go.ate.dev/substrate/internal/localjwtauthority"
-	"go.ate.dev/substrate/kagente2e/internal/testenv"
+	"go.ate.dev/substrate/kagente2e/forktest"
 )
 
 // TestKubectlAteStatus covers kubectl ate status (pkg/kagent/install).
@@ -45,7 +45,7 @@ import (
 func TestKubectlAteStatus(t *testing.T) {
 	bin := buildKubectlAte(t)
 	var last string
-	err := testenv.WaitFor(t.Context(), 2*time.Minute, 5*time.Second, func() (bool, error) {
+	err := forktest.WaitFor(t.Context(), 2*time.Minute, 5*time.Second, func() (bool, error) {
 		out, err := run(t, bin, "status")
 		last = out
 		if err != nil {
@@ -169,7 +169,7 @@ func TestAdminPoolDefaults(t *testing.T) {
 //	  When ateapi starts
 //	  Then it logs actor-workflow-deadline as 5m
 func TestActorWorkflowDeadlineDefault(t *testing.T) {
-	for pod, flags := range testenv.AteapiStartupFlags(t, t.Context(), "actor-workflow-deadline") {
+	for pod, flags := range forktest.AteapiStartupFlags(t, t.Context(), "actor-workflow-deadline") {
 		switch got := flags["actor-workflow-deadline"]; got {
 		case "300000000000", "5m0s":
 		case "":

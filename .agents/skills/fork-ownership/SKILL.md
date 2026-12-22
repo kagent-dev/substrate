@@ -80,7 +80,7 @@ they don't count toward this requirement.
   behavior apart from upstream's, list it under Gaps with the reason. An
   undocumented gap reads as covered.
 
-During a sync, run `go -C kagente2e test ./contract/...` after the merge and
+During a sync, run `go -C kagente2e test ./...` after the merge and
 before committing. `helm-e2e` runs the E2E suites on the sync PR. A failure in
 either means a block survived the merge but stopped working: fix the block,
 not the test.

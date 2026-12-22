@@ -105,7 +105,7 @@ installation to grant the test atespaces access. After deploying the standard
 MITM egress fixtures, run the suite:
 
 ```sh
-E2E_ATENET_DATAPLANE=agentgateway kagente2e/run-e2e.sh ./credentials -v -args --no-color
+E2E_ATENET_DATAPLANE=agentgateway hack/fork/run-e2e.sh kagente2e ./credentials -v -args --no-color
 ```
 
 The credential suite tests HTTP injection. The existing MITM suite checks HTTPS

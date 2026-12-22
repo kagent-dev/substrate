@@ -34,6 +34,18 @@ if [[ "${INSECURE:-}" == "1" ]]; then
         - --atelet-insecure"
 fi
 
+# Each fork test module's suites keep the chart values they need in a
+# values.yaml beside them. Helm replaces lists rather than merging them, so two
+# files that set the same list keep only the later one.
+fork_values=""
+for module in $(hack/fork/e2e-modules.sh); do
+  for f in "${module}"/*/values.yaml; do
+    if [[ -f "${f}" ]]; then
+      fork_values+="    - ${f}"$'\n'
+    fi
+  done
+done
+
 # valuesFiles resolve against the current directory for a config on stdin.
 bin/kubectl-ate install --chart-dir ./charts -c - <<EOF
 timeout: 10m
@@ -59,9 +71,8 @@ releases:
 ${atelet_insecure_arg}
   substrate:
     valuesFiles:
-    - kagente2e/credentials/values.yaml
     - internal/e2e/suites/parking/values.yaml
-    values:
+${fork_values}    values:
       atenetRouter:
         ingressAllowedSPIFFEIDs:
         - spiffe://cluster.local/ns/ate-e2e-router-client/sa/router-client

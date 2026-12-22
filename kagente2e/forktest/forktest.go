@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package testenv runs the kagente2e suites on the shared e2e harness.
-package testenv
+// Package forktest runs the fork regression suites on the shared e2e harness.
+package forktest
 
 import (
 	"context"
@@ -24,18 +24,23 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/mod/modfile"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"go.ate.dev/substrate/internal/e2e"
 )
 
+// rootModule is the module path of the repository's main module.
+const rootModule = "go.ate.dev/substrate"
+
 // Main runs an e2e suite from the substrate repository root.
 //
 // The harness resolves fixture manifests and ko builds against the nearest
-// go.mod above the working directory, which inside this module is
-// kagente2e/go.mod. Moving to the parent module first makes repository-relative
-// paths such as internal/e2e/fixtures resolve as they do for the upstream suites.
+// go.mod above the working directory, which inside a fork test module is the
+// module's own go.mod. Moving to the main module first makes
+// repository-relative paths such as internal/e2e/fixtures resolve as they do
+// for the upstream suites.
 func Main(m *testing.M) {
 	root, err := RepoRoot()
 	if err != nil {
@@ -49,28 +54,33 @@ func Main(m *testing.M) {
 	os.Exit(e2e.RunTestMain(m))
 }
 
-// RepoRoot returns the substrate repository root: the closest directory above
-// the working directory that holds both go.mod and kagente2e/go.mod.
+// RepoRoot returns the substrate repository root: the closest directory at or
+// above the working directory whose go.mod declares the main module.
 func RepoRoot() (string, error) {
 	dir, err := os.Getwd()
 	if err != nil {
 		return "", err
 	}
 	for {
-		if isFile(filepath.Join(dir, "go.mod")) && isFile(filepath.Join(dir, "kagente2e", "go.mod")) {
+		if modulePath(filepath.Join(dir, "go.mod")) == rootModule {
 			return dir, nil
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", fmt.Errorf("substrate repository root not found above the working directory")
+			return "", fmt.Errorf("no go.mod declaring module %s at or above the working directory", rootModule)
 		}
 		dir = parent
 	}
 }
 
-func isFile(path string) bool {
-	fi, err := os.Stat(path)
-	return err == nil && fi.Mode().IsRegular()
+// modulePath returns the module path a go.mod declares, or "" if the file
+// can't be read or parsed.
+func modulePath(gomod string) string {
+	data, err := os.ReadFile(gomod)
+	if err != nil {
+		return ""
+	}
+	return modfile.ModulePath(data)
 }
 
 // AteapiStartupFlags returns the flag values every ateapi pod logged at
