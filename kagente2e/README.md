@@ -36,7 +36,8 @@ doc comment names the block.
 | Package | Needs a cluster | What it covers |
 |---|---|---|
 | `forktest` | no | the harness the suites share, and the CI module discovery in `hack/fork/e2e-modules.sh` and the package selection in `hack/fork/run-e2e.sh` |
-| `contract` | no | `internal/` packages called in process: localca, localjwtauthority, credbundle, podidentity; the podCertificate key type in `manifests/` |
+| `contract` | no | `internal/` packages called in process: localca, localjwtauthority, credbundle, podidentity, the egress broker client; the podCertificate key type in `manifests/` and in ate-setup's source |
+| `atesetup` | no, starts envtest | the built `ate-setup` binary: CA pools, the actor JWT pool, release image labels |
 | `identity` | yes | installed CA pools, the actor JWT pool and IdP JWKS, worker pod certificates, injected actor JWTs, podidentity leaves |
 | `workers` | yes | a suspended or deleted actor frees its worker |
 | `credentials` | yes | the Kubernetes credential provider's namespace and label authorization |
@@ -59,6 +60,11 @@ Each scenario is written in Given/When/Then form in its test's doc comment.
 | Egress agentgateway mints P-384 leaves | `manifests/ate-install/components/agentgateway/kustomization.yaml` | `contract/TestAgentgatewayEgressCurveP384` |
 | Postgres prefers `X25519MLKEM768` key exchange | `manifests/ate-install/postgres/postgres.yaml`, `manifests/ate-install/postgres-size10/postgres-config-patch.yaml` | `contract/TestPostgresPostQuantumKeyExchange` |
 | Egress Envoy reaches origins over TLS 1.3 | `manifests/ate-install/atenet-egress.yaml` | `contract/TestEgressUpstreamTLS13` |
+| The egress broker requests actor certificates with a P-384 key | `internal/atunnel/egress/credential.go` | `contract/TestEgressBrokerActorKeyP384` |
+| Every podCertificate projection in ate-setup's source requests `ECDSAP384` | `cmd/ate-setup/internal/steps/csi.go` | `contract/TestAteSetupPodCertificatesP384` |
+| A new actor JWT pool signs ES384 by default; ES384 is accepted and an unknown algorithm refused | `cmd/ate-setup/internal/config/setting.go`, `config/load.go` | `atesetup/TestActorJWTAlgorithm` |
+| Every CA pool ate-setup creates has a P-384 root | `cmd/ate-setup/internal/steps/create.go` | `atesetup/TestCAPoolsP384` |
+| Release images are labeled with `--source-url`, and an empty one is refused | `cmd/ate-setup/internal/cmd/publish.go`, `steps/publish.go` | `atesetup/TestPublishReleaseImagesSourceURL` |
 | Every installed CA pool is P-384 | `internal/localca`, `pkg/kagent/install` | `identity/TestCAPoolsP384` |
 | The IdP publishes the active ES384 key | `internal/localjwtauthority` | `identity/TestActorJWTIssuerES384` |
 | Worker pods request `ECDSAP384` pod certificates | `cmd/atecontroller/.../workerpool_apply.go` | `identity/TestWorkerIdentity` |
@@ -118,19 +124,11 @@ These Kagent blocks have no test here:
 - **kubectl-ate's single error print (`root.go`) and `-` for stdin
   (`validation.go`).** CI passes the install config on stdin with `-c -`,
   so stdin is used but no test checks it.
-- **ate-setup.** CI installs with `kubectl ate`, not ate-setup, so nothing
-  here runs its blocks: the `--source-url` image label (`publish.go`,
-  `images/release.go`), the ES384 default and validation of
-  `actorJWT.algorithm` (`config/setting.go`, `config/load.go`), P-384 CA
-  pools (`steps/create.go`), and the CSI driver's pod certificate key type
-  (`steps/csi.go`). `cmd/ate-setup` is under `cmd/`, so its internal packages
-  can't be imported from here.
 - **Key types outside `manifests/`** (`demos/egress/test-egress.sh`,
   `hack/third_party/csi-driver-host-path/deploy/csi-hostpath-testing.yaml`).
   These are demo and development files that no install uses.
 - **The Envoy TLS maximum in `cmd/atenet/internal/router/xds.go`.** CI runs
   the agentgateway dataplane.
-- **The egress broker's key in `internal/atunnel/egress/credential.go`.**
 - **Policy-file validation and strict URI parsing in the credential
   provider.** That package is `main`, so these tests can't import it. A
   malformed URI is refused with or without the Kagent block, so an E2E test

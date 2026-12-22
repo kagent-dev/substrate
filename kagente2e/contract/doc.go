@@ -13,9 +13,10 @@
 // limitations under the License.
 
 // Package contract checks, in process, that the Kagent marker blocks in the
-// shared internal/ packages and manifests/ still do what the fork relies on
-// after a sync with upstream. Each test names the marker block it covers so a failure
-// points at the block to re-apply.
+// shared internal/ packages, manifests/, and the manifests held in ate-setup's
+// source still do what the fork relies on after a sync with upstream. Each
+// test names the marker block it covers so a failure points at the block to
+// re-apply.
 //
 // These tests import the substrate module as a library and never live next
 // to the code they check, so an upstream sync cannot delete or rewrite them.
