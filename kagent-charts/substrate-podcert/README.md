@@ -35,6 +35,11 @@ PostgreSQL login identities. Entries use
 to start when an entry names `postgres`, `substrate_owner_user` or
 `substrate_readwrite_user`.
 
+The default list holds `ate-system/atenet-egress=agentgateway_user`, the login of
+the egress gateway's catalog. Helm replaces lists, so when you set your own,
+repeat that entry if you turn the catalog on. Change its namespace if Substrate
+runs outside `ate-system`.
+
 Configure the controller image through `image.registry`, `image.repository`,
 and `image.tag`. `global.imageRegistry` overrides the registry, and
 `imagePullSecrets` and `global.imagePullSecrets` are merged for the controller pod.

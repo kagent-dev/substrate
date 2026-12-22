@@ -31,6 +31,16 @@ metadata:
 data:
   config.yaml: |
     # yaml-language-server: $schema=https://agentgateway.dev/schema/config
+{{- if .Values.atenetEgress.catalog.enabled }}
+    # POC: the catalog of models and MCP servers lives in PostgreSQL and is
+    # laid over this file. This file stays read-only.
+    config:
+      database:
+        url: $AGW_DATABASE_URL
+        maxConnections: 4
+      storage:
+        mode: hybrid
+{{- end }}
     frontendPolicies:
       connect:
         mode: tunnel
@@ -59,6 +69,38 @@ data:
           cert: /run/servicedns.podcert.ate.dev/credential-bundle.pem
           key: /run/servicedns.podcert.ate.dev/credential-bundle.pem
           root: /run/actor-id-ca-certs/ca.crt
+{{- if .Values.atenetEgress.catalog.enabled }}
+      # POC: the catalog API. The ui section below serves the gateway's
+      # /api/config REST API here, without the admin server's other
+      # endpoints. Unlike the tunnel front door above, it trusts pod
+      # identities instead of actor identities. Every pod can get one, so
+      # networkAuthorization admits only atenetEgress.catalog.apiClients.
+      catalog-api:
+        port: 15010
+        protocol: HTTPS
+        tls:
+          cert: /run/servicedns.podcert.ate.dev/credential-bundle.pem
+          key: /run/servicedns.podcert.ate.dev/credential-bundle.pem
+          root: /run/podidentity.podcert.ate.dev/trust-bundle.pem
+        frontendPolicies:
+          connect:
+            mode: deny
+          networkAuthorization:
+            rules:
+            - allow: >-
+                source.spiffeId == {{ printf "spiffe://cluster.local/ns/%s/sa/%s" (required "atenetEgress.catalog.apiClients.namespace is required" .Values.atenetEgress.catalog.apiClients.namespace) (required "atenetEgress.catalog.apiClients.serviceAccount is required" .Values.atenetEgress.catalog.apiClients.serviceAccount) | toJson }}
+
+    ui:
+      gateways: catalog-api
+
+    # POC: both sections are empty here. Their entries are stored in the
+    # database through the config API. Each section attaches its routes to
+    # the listener of the internal bind below that it names.
+    llm:
+      gateways: llm-internal
+    mcp:
+      gateways: mcp-internal
+{{- end }}
 
     binds:
     - mode: internal
@@ -152,6 +194,38 @@ data:
         tcpRoutes:
         - backends:
           - dynamic: {}
+{{- if .Values.atenetEgress.catalog.enabled }}
+      # POC: sandboxes reach catalog models at http://llm.internal and
+      # catalog MCP entries at http://mcp.internal/<entry>/mcp. A request
+      # is served by the listener whose hostname is its Host. The llm and
+      # mcp sections above bring the routes.
+      - name: llm-internal
+        hostname: llm.internal
+        protocol: HTTP
+        routes: []
+      - name: mcp-internal
+        hostname: mcp.internal
+        protocol: HTTP
+        routes: []
+
+    # POC: the egress policy on every route of the two listeners, so that
+    # only an actor allowed the name is served.
+    policies:
+    {{- range $name := list "llm-internal" "mcp-internal" }}
+    - name:
+        name: {{ $name }}-egress
+        namespace: ""
+      target:
+        gateway:
+          gatewayName: default
+          gatewayNamespace: default
+          listenerName: {{ $name }}
+      phase: route
+      policy:
+        substrateEgress:
+{{- include "substrate.egressPolicy" $ | nindent 10 }}
+    {{- end }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -210,9 +284,25 @@ spec:
         - name: SSL_CERT_DIR
           value: /run/token-exchange-ca
         {{- end }}
+{{- if .Values.atenetEgress.catalog.enabled }}
+        - name: AGW_DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: {{ required "atenetEgress.catalog.connectionStringSecretRef.name is required" .Values.atenetEgress.catalog.connectionStringSecretRef.name | quote }}
+              key: {{ .Values.atenetEgress.catalog.connectionStringSecretRef.key | quote }}
+        {{- with .Values.atenetEgress.catalog.credentialsSecret }}
+        envFrom:
+        - secretRef:
+            name: {{ . | quote }}
+        {{- end }}
+{{- end }}
         ports:
         - name: https
           containerPort: 8443
+{{- if .Values.atenetEgress.catalog.enabled }}
+        - name: config-api
+          containerPort: 15010
+{{- end }}
         - name: readiness
           containerPort: 15021
         - name: stats
@@ -249,6 +339,18 @@ spec:
           mountPath: /run/token-exchange-ca
           readOnly: true
         {{- end }}
+{{- if .Values.atenetEgress.catalog.enabled }}
+        {{- if .Values.postgres.clientCertificates.enabled }}
+        - name: postgres
+          mountPath: /run/postgres.podcert.ate.dev
+          readOnly: true
+        {{- end }}
+        {{- if .Values.atenetEgress.catalog.credentialsSecret }}
+        - name: catalog-secrets
+          mountPath: /run/catalog-secrets
+          readOnly: true
+        {{- end }}
+{{- end }}
         {{- if .Values.atenetEgress.upstreamCABundle.configMap }}
         # A directory mount, not subPath, so the kubelet updates the file in place.
         - name: egress-upstream-ca
@@ -316,6 +418,24 @@ spec:
           {{- end }}
       {{- end }}
       {{- end }}
+{{- if .Values.atenetEgress.catalog.enabled }}
+      {{- if .Values.postgres.clientCertificates.enabled }}
+      - name: postgres
+        projected:
+          sources:
+          - podCertificate:
+              signerName: postgres.podcert.ate.dev/identity
+              keyType: ECDSAP256
+              credentialBundlePath: agentgateway_user.pem
+              userAnnotations:
+                postgres.podcert.ate.dev/username: agentgateway_user
+      {{- end }}
+      {{- with .Values.atenetEgress.catalog.credentialsSecret }}
+      - name: catalog-secrets
+        secret:
+          secretName: {{ . | quote }}
+      {{- end }}
+{{- end }}
       {{- with .Values.atenetEgress.upstreamCABundle }}
       {{- if .configMap }}
       - name: egress-upstream-ca
@@ -342,3 +462,9 @@ spec:
     port: 443
     targetPort: https
     protocol: TCP
+{{- if .Values.atenetEgress.catalog.enabled }}
+  - name: config-api
+    port: 15000
+    targetPort: config-api
+    protocol: TCP
+{{- end }}

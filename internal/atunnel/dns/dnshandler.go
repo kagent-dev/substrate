@@ -63,6 +63,10 @@ type dnsHandler struct {
 	limiter *limiter
 	allow   queryPolicy
 	metrics *metrics
+	// --- Start Kagent ---
+	// staticHosts are the names the relay answers itself. Nil answers none.
+	staticHosts staticHosts
+	// --- End Kagent ---
 }
 
 func newDNSHandler(pending *pendingRequests, lim *limiter, allow queryPolicy, metrics *metrics) *dnsHandler {
@@ -126,6 +130,16 @@ func (h *dnsHandler) onRequestCommon(raw []byte) (dnsmessage.Header, dnsmessage.
 			payload: protocol.NXDomainPacket(hdr, q),
 		}
 	}
+
+	// --- Start Kagent ---
+	// No resolver knows a static host, so the relay answers for it.
+	if h.staticHosts.has(cq) {
+		return hdr, dnsmessage.Question{}, action{
+			kind:    actionReply,
+			payload: staticHostReply(hdr, q),
+		}
+	}
+	// --- End Kagent ---
 
 	// ParseQuery already rejected compressed QNAMEs and trailing bytes, so
 	// transaction ID rewrites on bytes 0..1 cannot alter the question. Wire

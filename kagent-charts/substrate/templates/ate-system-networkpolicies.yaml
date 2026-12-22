@@ -87,7 +87,8 @@ spec:
     - protocol: TCP
       port: exchange
 ---
-# The bundled postgres is reached only by ate-api-server. The installer runs
+# The bundled postgres is reached only by ate-api-server, and by the egress
+# gateway when it keeps a catalog. The installer runs
 # psql through `kubectl exec`, and the probes are exec probes, so neither needs
 # network access.
 apiVersion: networking.k8s.io/v1
@@ -106,6 +107,11 @@ spec:
     - podSelector:
         matchLabels:
           app: ate-api-server
+{{- if .Values.atenetEgress.catalog.enabled }}
+    - podSelector:
+        matchLabels:
+          app: atenet-egress
+{{- end }}
     ports:
     - protocol: TCP
       port: postgres
@@ -185,6 +191,19 @@ spec:
     ports:
     - protocol: TCP
       port: https
+{{- if .Values.atenetEgress.catalog.enabled }}
+  # POC: the gateway's config API, for the pods that manage its catalog.
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ .Values.atenetEgress.catalog.apiClients.namespace | quote }}
+      podSelector:
+        matchLabels:
+          {{- toYaml .Values.atenetEgress.catalog.apiClients.podLabels | nindent 10 }}
+    ports:
+    - protocol: TCP
+      port: config-api
+{{- end }}
 ---
 # Metrics and health endpoints. Kubelet probes come from the node and scrapers
 # run in whatever namespace the monitoring stack uses (GKE Managed Prometheus,

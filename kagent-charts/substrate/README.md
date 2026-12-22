@@ -101,7 +101,7 @@ See `values.yaml` for the full set; the important keys:
 | `postgres.ownerRole` | `substrate_owner` | Role assumed by owner connections |
 | `preview` | `[]` | Preview gates for the API server, controller and workers, and atelet; set `[ExternalVolumes]` to enable external volume APIs and mounts; add `ActorIPv6` to give actors IPv6 (required on IPv6-only clusters) |
 | `postgres.schema` | `substrate` | Store the Substrate tables in this PostgreSQL schema |
-| `postgres.clientCertificates.enabled` | `false` | Project separate owner and runtime login certificates into the API server |
+| `postgres.clientCertificates.enabled` | `false` | Project separate owner and runtime login certificates into the API server, and the catalog login's into the egress gateway when `atenetEgress.catalog.enabled` |
 | `<component>.resources` | see `values.yaml` | Requests and limits for each container, e.g. `ateApi.resources` and `atenetRouter.agentgateway.resources` |
 | `atenetRouter.requestParking.budget` | `60s` | Total budget for actor resolution and resume retries |
 | `atenetRouter.requestTimeout` | `60s` | Timeout for each Substrate ingress API call, including actor resolution |
@@ -128,6 +128,7 @@ See `values.yaml` for the full set; the important keys:
 | `ateApi.logLevel` | `info` | API server log level in its mounted config; one of `debug`, `info`, `warn`, or `error` |
 | `ateApi.authorization.bootstrapOwners` | `[]` | Global owners; empty defaults to the release's shared `ate-client` ServiceAccount |
 | `ateApi.extraArgs` | `[]` | Additional command-line arguments appended to the ateapi defaults |
+| `ateController.workerExtraArgs` | `[]` | Arguments appended verbatim to every worker container, after the controller's own, so a repeated flag overrides it. A flag the worker image does not know stops the worker from starting |
 | `podLabels` | `{}` | Labels added to every long-running pod, next to the chart's own `app` label |
 | `otel.endpoint` | `""` | Set to an OTLP endpoint to export traces, metrics, the actor lifecycle events and the router access log |
 | `otel.traces.enabled` | `true` | Set to `false` to export no traces from the Go components and the router |
@@ -283,6 +284,31 @@ certificates for the bundled development database.
 
 For an operator-managed database, the operator must provision the identities,
 schema, and grants, and create both connection Secrets in the release namespace.
+
+### Egress gateway catalog
+
+With `atenetEgress.catalog.enabled`, the egress gateway keeps its catalog of
+models and MCP servers in PostgreSQL. `hack/install-postgres.sh` and
+`kubectl ate install` prepare the bundled database for it: a certificate login
+and schema of its own, and the `agentgateway-postgres` connection Secret. The
+login has no access to Substrate's schema. To use the catalog there, set
+`atenetEgress.catalog.enabled=true`. The gateway signs in with a certificate when
+`postgres.clientCertificates.enabled` is set, as it is for a bundled database.
+
+A bundled database created before this setup existed needs
+`hack/install-postgres.sh` run once more before you enable the catalog; add
+`--kind` if `kubectl ate install` created it. PostgreSQL takes a few minutes to
+load the new access rule, and the gateway restarts until then.
+`kubectl ate upgrade` does not change the database.
+
+The gateway's config API, Service port 15000, takes changes to the catalog. It
+requires mTLS with a pod identity certificate and serves one client, the service
+account in `atenetEgress.catalog.apiClients`. The default is kagent's controller.
+
+For an operator-managed database, run
+[`pkg/postgressetup/gatewaycatalog.sql`](../../pkg/postgressetup/gatewaycatalog.sql)
+as an administrator, give `agentgateway_user` a way to sign in, and create the
+Secret named by `atenetEgress.catalog.connectionStringSecretRef`.
 
 Substrate runs `SET ROLE` for each new connection. It rejects a login without
 the required membership.

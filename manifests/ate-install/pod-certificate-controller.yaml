@@ -170,6 +170,7 @@ spec:
         - --postgres-ca-pool=/run/ca-state/postgres-pool.json
         - "--postgres-client-namespace=ate-system"
         - "--postgres-client-service-account=ate-api-server"
+        - "--postgres-client=ate-system/atenet-egress=agentgateway_user"
         - --workers-per-signer=$(WORKERS_PER_SIGNER)
         env:
         - name: POD_NAMESPACE
