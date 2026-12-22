@@ -92,21 +92,29 @@ func TestWorkerRelease(t *testing.T) {
 			tc.stop(t, first)
 
 			start := time.Now()
-			if err := forktest.WaitFor(ctx, releaseWait, time.Second, func() (bool, error) {
-				_, err := clients.SubstrateAPI.ResumeActor(ctx, &ateapi.ResumeActorRequest{Actor: second})
+			// Every attempt shares the release deadline, so a resume that only
+			// succeeds after it can't count.
+			releaseCtx, cancel := context.WithTimeout(ctx, releaseWait)
+			defer cancel()
+			if err := forktest.WaitFor(releaseCtx, releaseWait, time.Second, func() (bool, error) {
+				_, err := clients.SubstrateAPI.ResumeActor(releaseCtx, &ateapi.ResumeActorRequest{Actor: second})
 				switch status.Code(err) {
 				case codes.OK:
 					return true, nil
-				case codes.ResourceExhausted, codes.Aborted:
+				case codes.ResourceExhausted, codes.Aborted, codes.DeadlineExceeded, codes.Canceled:
 					return false, err
 				default:
 					t.Fatalf("ResumeActor %s: %v", second.GetName(), err)
 					return false, err
 				}
 			}); err != nil {
-				t.Fatalf("worker %s was not released for %s: %v", worker, second.GetName(), err)
+				t.Fatalf("worker %s was not released for %s within %v: %v", worker, second.GetName(), releaseWait, err)
 			}
-			t.Logf("%s resumed %v after %s stopped", second.GetName(), time.Since(start).Round(time.Millisecond), first.GetName())
+			elapsed := time.Since(start)
+			if elapsed > releaseWait {
+				t.Fatalf("%s resumed %v after %s stopped, want within %v", second.GetName(), elapsed.Round(time.Millisecond), first.GetName(), releaseWait)
+			}
+			t.Logf("%s resumed %v after %s stopped", second.GetName(), elapsed.Round(time.Millisecond), first.GetName())
 			if got := workerPod(t, ctx, second); got != worker {
 				t.Errorf("%s runs on %s, want the released worker %s", second.GetName(), got, worker)
 			}

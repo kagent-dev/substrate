@@ -35,7 +35,8 @@ jobs:
         go-version-file: go.mod
     - name: Tidy, vet and test each fork test module
       run: |
-        for module in $(hack/fork/e2e-modules.sh); do
+        modules="$(hack/fork/e2e-modules.sh)"
+        for module in ${modules}; do
           echo "::group::${module}"
           go -C "${module}" mod tidy -diff
           go -C "${module}" vet ./...
@@ -137,8 +138,9 @@ jobs:
     # drops the grants the fork suites' values.yaml files add.
     - name: Run fork E2E tests (${{ matrix.sandbox }})
       run: |
+        modules="$(hack/fork/e2e-modules.sh)"
         rc=0
-        for module in $(hack/fork/e2e-modules.sh); do
+        for module in ${modules}; do
           E2E_JUNIT_FILE="${ARTIFACTS}/helm-${module}-${{ matrix.sandbox }}.xml" \
             hack/fork/run-e2e.sh "${module}" -v -args --no-color --preview="${ATE_PREVIEW}" || rc=1
         done

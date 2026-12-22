@@ -32,6 +32,7 @@ import (
 	"go.ate.dev/substrate/internal/localca"
 	"go.ate.dev/substrate/internal/localjwtauthority"
 	"go.ate.dev/substrate/kagente2e/forktest"
+	"go.ate.dev/substrate/kagente2e/install/status"
 )
 
 // TestKubectlAteStatus covers kubectl ate status (pkg/kagent/install).
@@ -39,9 +40,9 @@ import (
 //	Scenario: a healthy install reports every part ready
 //	  Given a cluster installed with kubectl ate install
 //	  When kubectl ate status runs
-//	  Then the substrate-crds, substrate-podcert, substrate-atelet and substrate
-//	    releases are deployed, every workload is fully ready, and every
-//	    bootstrap Secret is present
+//	  Then it lists every release, workload and bootstrap Secret in
+//	    install/status, each release deployed, each workload fully ready and
+//	    each Secret present
 func TestKubectlAteStatus(t *testing.T) {
 	bin := buildKubectlAte(t)
 	var last string
@@ -51,56 +52,12 @@ func TestKubectlAteStatus(t *testing.T) {
 		if err != nil {
 			return false, err
 		}
-		return len(statusProblems(out)) == 0, nil
+		return len(status.Problems(out)) == 0, nil
 	})
 	if err != nil {
 		t.Fatalf("kubectl ate status did not report a healthy install: %v\nproblems: %s\noutput:\n%s",
-			err, strings.Join(statusProblems(last), "; "), last)
+			err, strings.Join(status.Problems(last), "; "), last)
 	}
-}
-
-// statusProblems lists what in kubectl ate status output is not healthy.
-func statusProblems(out string) []string {
-	var problems []string
-	releases := map[string]bool{}
-	section := ""
-	for line := range strings.SplitSeq(out, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-		switch fields[0] {
-		case "RELEASE", "WORKLOAD", "SECRET":
-			section = fields[0]
-			continue
-		}
-		switch section {
-		case "RELEASE":
-			releases[fields[0]] = true
-			if len(fields) != 7 || fields[5] != "deployed" {
-				problems = append(problems, "release "+fields[0]+" is not deployed")
-			}
-		case "WORKLOAD":
-			if len(fields) != 3 {
-				problems = append(problems, "unparsed workload row "+line)
-				continue
-			}
-			ready, desired, ok := strings.Cut(fields[2], "/")
-			if !ok || ready != desired || desired == "0" {
-				problems = append(problems, "workload "+fields[0]+" is "+fields[2])
-			}
-		case "SECRET":
-			if len(fields) != 3 || fields[2] != "true" {
-				problems = append(problems, "secret "+fields[0]+" is missing")
-			}
-		}
-	}
-	for _, want := range []string{"substrate-crds", "substrate-podcert", "substrate-atelet", "substrate"} {
-		if !releases[want] {
-			problems = append(problems, "release "+want+" is not listed")
-		}
-	}
-	return problems
 }
 
 // TestAdminPoolDefaults covers the Kagent defaults of kubectl ate admin

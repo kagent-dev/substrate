@@ -38,7 +38,8 @@ fi
 # values.yaml beside them. Helm replaces lists rather than merging them, so two
 # files that set the same list keep only the later one.
 fork_values=""
-for module in $(hack/fork/e2e-modules.sh); do
+modules="$(hack/fork/e2e-modules.sh)"
+for module in ${modules}; do
   for f in "${module}"/*/values.yaml; do
     if [[ -f "${f}" ]]; then
       fork_values+="    - ${f}"$'\n'

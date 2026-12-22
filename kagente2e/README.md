@@ -35,11 +35,12 @@ doc comment names the block.
 
 | Package | Needs a cluster | What it covers |
 |---|---|---|
-| `forktest` | no | the harness the suites share |
-| `contract` | no | `internal/` packages called in process: localca, localjwtauthority, credbundle, podidentity |
+| `forktest` | no | the harness the suites share, and the CI module discovery in `hack/fork/e2e-modules.sh` |
+| `contract` | no | `internal/` packages called in process: localca, localjwtauthority, credbundle, podidentity; the podCertificate key type in `manifests/` |
 | `identity` | yes | installed CA pools, the actor JWT pool and IdP JWKS, worker pod certificates, injected actor JWTs, podidentity leaves |
 | `workers` | yes | a suspended or deleted actor frees its worker |
 | `credentials` | yes | the Kubernetes credential provider's namespace and label authorization |
+| `install/status` | no | which releases, workloads and Secrets `kubectl ate status` must list |
 | `install` | yes | `kubectl ate status`, `kubectl ate admin` defaults, ateapi's workflow deadline |
 | `insecure` | yes, its own install | the actor lifecycle with ateapi and atelet talking without TLS |
 
@@ -53,19 +54,25 @@ Each scenario is written in Given/When/Then form in its test's doc comment.
 | JWT pool signs ES384 and publishes a P-384 JWK | `internal/localjwtauthority/*.go` | `contract/TestLocalJWTAuthorityES384` |
 | SEC 1 and PKCS#8 EC keys load from a credential bundle | `internal/credbundle` | `contract/TestCredBundleECKeys` |
 | Pod identity requests use a P-384 key | `internal/podidentity/podidentity.go` | `contract/TestPodIdentityP384` |
+| Every podCertificate projection in `manifests/` requests `ECDSAP384` | `manifests/ate-install/**/*.yaml`, `manifests/egress-credential-injection/*.yaml` | `contract/TestManifestPodCertificatesP384` |
 | Every installed CA pool is P-384 | `internal/localca`, `pkg/kagent/install` | `identity/TestCAPoolsP384` |
 | The IdP publishes the active ES384 key | `internal/localjwtauthority` | `identity/TestActorJWTIssuerES384` |
 | Worker pods request `ECDSAP384` pod certificates | `cmd/atecontroller/.../workerpool_apply.go` | `identity/TestWorkerIdentity` |
 | An injected actor JWT is ES384 and verifies against the IdP | `internal/localjwtauthority` | `identity/TestWorkerIdentity` |
 | A podidentity leaf is P-384 | `internal/podidentity/podidentity.go` | `identity/TestRouterClientCertificateP384` |
-| Suspending an actor frees its worker | `UpdateActorAndRelease` in `controlapi/workflow_suspend.go`, `controlapi/worker.go`, `store/atepg/worker_assignment.go` | `workers/TestWorkerRelease` |
-| Deleting a running actor frees its worker | `UpdateActorAndRelease` in `controlapi/workflow_delete.go` | `workers/TestWorkerRelease` |
+| Suspending an actor frees its worker within 30 seconds | `UpdateActorAndRelease` in `controlapi/workflow_suspend.go`, `controlapi/worker.go`, `store/atepg/worker_assignment.go` | `workers/TestWorkerRelease` |
+| Deleting a running actor frees its worker within 30 seconds | `UpdateActorAndRelease` in `controlapi/workflow_delete.go` | `workers/TestWorkerRelease` |
 | Namespace grant and default deny | `cmd/credential-provider/kubernetes-secrets/*.go` | `credentials/TestKubernetesCredentialInjection` |
-| A label selector admits a labeled Secret and refuses an unlabeled one | `cmd/credential-provider/kubernetes-secrets/kubeprovider.go` | `credentials/TestKubernetesCredentialInjection` |
-| `kubectl ate status` reports a healthy install | `pkg/kagent/install` | `install/TestKubectlAteStatus` |
+| A label selector admits a labeled Secret and refuses an unlabeled one or one with the wrong label value | `cmd/credential-provider/kubernetes-secrets/kubeprovider.go` | `credentials/TestKubernetesCredentialInjection` |
+| `kubectl ate status` lists every expected release, workload and Secret, all healthy | `pkg/kagent/install` | `install/TestKubectlAteStatus`, `install/status/TestProblems` |
 | `kubectl ate admin` defaults to P-384 and ES384 | `cmd/kubectl-ate/internal/cmd/admin.go` | `install/TestAdminPoolDefaults` |
 | ateapi's actor workflow deadline defaults to 5m | `cmd/ateapi/main.go`, `server/server.go`, `controlapi/service.go` | `install/TestActorWorkflowDeadlineDefault` |
 | Resume, suspend and resume work without TLS | `cmd/ateapi/main.go`, `controlapi/dialer.go`, `cmd/atelet/main.go` | `insecure/TestInsecureAteletLifecycle` |
+
+`forktest/TestE2EModules` checks the harness rather than a block. CI finds
+the suites with `hack/fork/e2e-modules.sh`, and that script must fail, not
+return an empty list, when a module is missing or malformed. Otherwise CI
+would pass without running any fork test.
 
 ## Known defect: actors can't run with an insecure atelet
 

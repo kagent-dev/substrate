@@ -76,6 +76,11 @@ const labelKey = "kagent.dev/e2e-credential"
 //	  Given the same grant and a Secret holding the same token without the label
 //	  When its actor references that Secret
 //	  Then the gateway refuses with 403
+//
+//	Scenario: label selector refuses a Secret with the wrong label value
+//	  Given the same grant and a Secret labeled kagent.dev/e2e-credential: denied
+//	  When its actor references that Secret
+//	  Then the gateway refuses with 403
 func TestKubernetesCredentialInjection(t *testing.T) {
 	ctx := t.Context()
 	clients := e2e.GetClients()
@@ -92,6 +97,7 @@ func TestKubernetesCredentialInjection(t *testing.T) {
 		{otherNamespace, "allowed", nil},
 		{labeledAtespace, "labeled", map[string]string{labelKey: "allowed"}},
 		{labeledAtespace, "unlabeled", nil},
+		{labeledAtespace, "wrong-value", map[string]string{labelKey: "denied"}},
 	} {
 		_, err := clients.K8s.CoreV1().Secrets(secret.namespace).Create(ctx, &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: secret.name, Labels: secret.labels},
@@ -127,6 +133,7 @@ func TestKubernetesCredentialInjection(t *testing.T) {
 		{"namespace-denied", otherNamespace, "allowed", "placeholder", "403"},
 		{"selector-labeled", labeledAtespace, "labeled", "placeholder", "204"},
 		{"selector-unlabeled", labeledAtespace, "unlabeled", "placeholder", "403"},
+		{"selector-wrong-value", labeledAtespace, "wrong-value", "placeholder", "403"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			atespace, actorTemplate := namespace, template
@@ -137,7 +144,7 @@ func TestKubernetesCredentialInjection(t *testing.T) {
 				// incorrectly shared gateway cache cannot bypass authorization.
 				atespace, actorTemplate = deniedAtespace, deniedTemplate
 				actorName = "allowed"
-			case "selector-labeled", "selector-unlabeled":
+			case "selector-labeled", "selector-unlabeled", "selector-wrong-value":
 				atespace, actorTemplate = labeledAtespace, labeledTemplate
 			}
 			actor := &ateapi.ObjectRef{Atespace: atespace, Name: actorName}
