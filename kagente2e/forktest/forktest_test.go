@@ -17,6 +17,8 @@ package forktest
 import (
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -66,4 +68,84 @@ func TestRepoRoot(t *testing.T) {
 			t.Fatalf("RepoRoot() = %q, want an error", got)
 		}
 	})
+}
+
+// TestStartupFlags covers reading ateapi's startup flags from its log.
+//
+//	Scenario: the startup record has the flag
+//	  Given a log whose "Final flag values" record, text or JSON, sets actor-workflow-deadline
+//	  When the flag is read
+//	  Then its value is returned
+//
+//	Scenario: the startup record lacks the flag
+//	  Given a log whose startup record has no actor-workflow-deadline attribute
+//	  And a later line that does mention it
+//	  When the flag is read
+//	  Then the record is found and the flag is missing, so the caller fails
+//
+//	Scenario: the startup record was rotated away
+//	  Given a log without the startup record
+//	  When the flag is read
+//	  Then no record is reported, so the caller doesn't judge that pod
+func TestStartupFlags(t *testing.T) {
+	const key = "actor-workflow-deadline"
+	for _, tc := range []struct {
+		name       string
+		log        string
+		want       string
+		wantRecord bool
+	}{
+		{
+			name:       "text record has the flag",
+			log:        `time=t level=INFO msg="Final flag values" drain-delay=5s actor-workflow-deadline=5m0s snapshot-location=gs://b/` + "\n",
+			want:       "5m0s",
+			wantRecord: true,
+		},
+		{
+			name:       "JSON record has the flag",
+			log:        `{"time":"t","level":"INFO","msg":"Final flag values","drain-delay":5000000000,"actor-workflow-deadline":300000000000}` + "\n",
+			want:       "300000000000",
+			wantRecord: true,
+		},
+		{
+			name:       "record lacks the flag",
+			log:        `msg="Final flag values" drain-delay=5s` + "\n" + `msg="resumed" actor-workflow-deadline=5m0s` + "\n",
+			wantRecord: true,
+		},
+		{
+			name: "record was rotated away",
+			log:  `msg="resumed" actor-workflow-deadline=5m0s` + "\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := startupFlags(tc.log, key)
+			if ok != tc.wantRecord {
+				t.Fatalf("startupFlags found the record = %v, want %v", ok, tc.wantRecord)
+			}
+			if got[key] != tc.want {
+				t.Errorf("startupFlags %s = %q, want %q", key, got[key], tc.want)
+			}
+		})
+	}
+}
+
+// TestStartupRecordLogged guards AteapiStartupFlags against a renamed startup
+// record, which would make every pod look rotated and skip its callers.
+//
+//	Scenario: ateapi still logs the startup record
+//	  Given cmd/ateapi/main.go
+//	  When its source is read
+//	  Then it logs a record with the message AteapiStartupFlags looks for
+func TestStartupRecordLogged(t *testing.T) {
+	root, err := RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.ReadFile(filepath.Join(root, "cmd", "ateapi", "main.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), strconv.Quote(startupRecord)) {
+		t.Errorf("cmd/ateapi/main.go no longer logs %q; update startupRecord in forktest.go to its startup flag record", startupRecord)
+	}
 }

@@ -83,9 +83,13 @@ func modulePath(gomod string) string {
 	return modfile.ModulePath(data)
 }
 
-// AteapiStartupFlags returns the flag values every ateapi pod logged at
-// startup, keyed by pod name. ateapi logs one "Starting" record with each flag
-// as a key=value attribute; a value is the raw text after "key=".
+// AteapiStartupFlags returns the flag values each ateapi pod logged at
+// startup, keyed by pod name. ateapi logs one "Final flag values" record with
+// each flag as a key=value attribute; a value is the raw text after "key=".
+//
+// kubelet rotates a busy container's log, so a long-running pod may no longer
+// have that record. Such pods are logged and left out, and the test is skipped
+// when no pod has it.
 func AteapiStartupFlags(t *testing.T, ctx context.Context, keys ...string) map[string]map[string]string {
 	t.Helper()
 	clients := e2e.GetClients()
@@ -96,6 +100,7 @@ func AteapiStartupFlags(t *testing.T, ctx context.Context, keys ...string) map[s
 	}
 	deployment := e2e.ResourceName("ate-api-server")
 	out := map[string]map[string]string{}
+	running := 0
 	for _, pod := range pods.Items {
 		if !strings.HasPrefix(pod.Name, deployment+"-") || pod.Status.Phase != corev1.PodRunning {
 			continue
@@ -105,23 +110,43 @@ func AteapiStartupFlags(t *testing.T, ctx context.Context, keys ...string) map[s
 		if err != nil {
 			t.Fatalf("reading logs of %s/%s: %v", ns, pod.Name, err)
 		}
-		values := map[string]string{}
-		for line := range strings.SplitSeq(string(raw), "\n") {
-			for _, key := range keys {
-				if _, seen := values[key]; seen {
-					continue
-				}
-				if v, ok := attr(line, key); ok {
-					values[key] = v
-				}
-			}
+		running++
+		values, ok := startupFlags(string(raw), keys...)
+		if !ok {
+			t.Logf("%s/%s no longer has its %q log record, likely because kubelet rotated its log; not checking it", ns, pod.Name, startupRecord)
+			continue
 		}
 		out[pod.Name] = values
 	}
-	if len(out) == 0 {
+	if running == 0 {
 		t.Fatalf("no running %s pods in %s", deployment, ns)
 	}
+	if len(out) == 0 {
+		t.Skipf("no running %s pod in %s still has its %q log record", deployment, ns, startupRecord)
+	}
 	return out
+}
+
+// startupRecord is the message of ateapi's startup log record of flag values.
+const startupRecord = "Final flag values"
+
+// startupFlags returns keys' values from the startup record in an ateapi
+// log, and false when the log no longer has that record. A key missing from
+// the record is missing from the result.
+func startupFlags(log string, keys ...string) (map[string]string, bool) {
+	for line := range strings.SplitSeq(log, "\n") {
+		if !strings.Contains(line, startupRecord) {
+			continue
+		}
+		values := map[string]string{}
+		for _, key := range keys {
+			if v, ok := attr(line, key); ok {
+				values[key] = v
+			}
+		}
+		return values, true
+	}
+	return nil, false
 }
 
 // ateapiContainer picks the ateapi container, which the chart names after

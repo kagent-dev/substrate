@@ -76,6 +76,12 @@ would pass without running any fork test. `forktest/TestRunE2EPackages`
 checks that `run-e2e.sh` passes the `--e2e` flags only to suites that call
 `forktest.Main`.
 
+`install` and `insecure` read ateapi's flags from its "Final flag values" log
+record. kubelet rotates a busy container's log, so a pod that no longer has
+that record is logged and left out, and the test is skipped if no pod has it.
+`forktest/TestStartupRecordLogged` fails if ateapi stops logging that record,
+so a rename can't turn the check into a permanent skip.
+
 ## Known defect: actors can't run with an insecure atelet
 
 `insecure/TestInsecureAteletLifecycle` fails. With `--grpc-insecure`, the
