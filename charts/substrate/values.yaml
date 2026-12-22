@@ -229,10 +229,12 @@ atenetEgress:
     # model's apiKey, and a file under /run/catalog-secrets, for {file: ...}
     # in a stored MCP target. Keys must be valid environment variable names.
     credentialsSecret: ""
-    # Pods allowed to call the config API. The API has no sign-in of its own,
-    # so this is the only thing protecting it.
+    # The one client allowed to call the config API. It must present its
+    # service account's pod identity certificate over mTLS. A NetworkPolicy
+    # also keeps out pods without these labels.
     apiClients:
       namespace: kagent
+      serviceAccount: kagent-controller
       podLabels:
         app.kubernetes.io/name: kagent
         app.kubernetes.io/component: controller

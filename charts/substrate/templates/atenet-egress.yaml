@@ -72,14 +72,23 @@ data:
 {{- if .Values.atenetEgress.catalog.enabled }}
       # POC: the catalog API. The ui section below serves the gateway's
       # /api/config REST API here, without the admin server's other
-      # endpoints. This gateway answers plain requests, unlike the tunnel
-      # front door above. It has no sign-in yet: the NetworkPolicy admits
-      # only atenetEgress.catalog.apiClients.
+      # endpoints. Unlike the tunnel front door above, it trusts pod
+      # identities instead of actor identities. Every pod can get one, so
+      # networkAuthorization admits only atenetEgress.catalog.apiClients.
       catalog-api:
         port: 15010
+        protocol: HTTPS
+        tls:
+          cert: /run/servicedns.podcert.ate.dev/credential-bundle.pem
+          key: /run/servicedns.podcert.ate.dev/credential-bundle.pem
+          root: /run/podidentity.podcert.ate.dev/trust-bundle.pem
         frontendPolicies:
           connect:
             mode: deny
+          networkAuthorization:
+            rules:
+            - allow: >-
+                source.spiffeId == {{ printf "spiffe://cluster.local/ns/%s/sa/%s" (required "atenetEgress.catalog.apiClients.namespace is required" .Values.atenetEgress.catalog.apiClients.namespace) (required "atenetEgress.catalog.apiClients.serviceAccount is required" .Values.atenetEgress.catalog.apiClients.serviceAccount) | toJson }}
 
     ui:
       gateways: catalog-api

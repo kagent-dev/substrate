@@ -301,6 +301,10 @@ A bundled database created before this setup existed needs
 load the new access rule, and the gateway restarts until then.
 `kubectl ate upgrade` does not change the database.
 
+The gateway's config API, Service port 15000, takes changes to the catalog. It
+requires mTLS with a pod identity certificate and serves one client, the service
+account in `atenetEgress.catalog.apiClients`. The default is kagent's controller.
+
 For an operator-managed database, run
 [`pkg/postgressetup/gatewaycatalog.sql`](../../pkg/postgressetup/gatewaycatalog.sql)
 as an administrator, give `agentgateway_user` a way to sign in, and create the

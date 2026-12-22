@@ -107,3 +107,29 @@ tests:
   - contains:
       path: spec.template.spec.containers[0].args
       content: --worker-extra-arg=--dns-static-hosts=llm.internal,mcp.internal
+
+- it: requires the client's pod identity on the config API
+  set:
+    atenetEgress.catalog.enabled: true
+    atenetEgress.catalog.apiClients.namespace: team
+    atenetEgress.catalog.apiClients.serviceAccount: operator
+  template: atenet-egress.yaml
+  documentSelector:
+    path: kind
+    value: ConfigMap
+  asserts:
+  - matchRegex:
+      path: data["config.yaml"]
+      pattern: 'port: 15010\n\s+protocol: HTTPS\n\s+tls:\n\s+cert: \S+\n\s+key: \S+\n\s+root: /run/podidentity.podcert.ate.dev/trust-bundle.pem'
+  - matchRegex:
+      path: data["config.yaml"]
+      pattern: 'source.spiffeId == "spiffe://cluster.local/ns/team/sa/operator"'
+
+- it: refuses an API client without a service account
+  set:
+    atenetEgress.catalog.enabled: true
+    atenetEgress.catalog.apiClients.serviceAccount: ""
+  template: atenet-egress.yaml
+  asserts:
+  - failedTemplate:
+      errorPattern: apiClients.serviceAccount is required
