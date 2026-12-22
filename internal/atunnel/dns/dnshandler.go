@@ -140,7 +140,6 @@ func (h *dnsHandler) onRequestCommon(raw []byte) (dnsmessage.Header, dnsmessage.
 		}
 	}
 	// --- End Kagent ---
-
 	// ParseQuery already rejected compressed QNAMEs and trailing bytes, so
 	// transaction ID rewrites on bytes 0..1 cannot alter the question. Wire
 	// returns raw directly when query flags are clean, or a copy with
