@@ -200,7 +200,8 @@ exit 0
 		return runAteSetupEnv(t, env, "publish", "release-images", "--ko-docker-repo", "example.invalid/substrate", "--overwrite", "--source-url="+sourceURL)
 	}
 
-	t.Run("labeled", func(t *testing.T) {
+	labeled := func(t *testing.T) {
+		t.Helper()
 		// The fake docker records its arguments and exits nonzero, so the
 		// recorded arguments are the evidence it ran.
 		out, err := publish(source)
@@ -213,16 +214,23 @@ exit 0
 		}
 		want := "org.opencontainers.image.source=" + source
 		lines := strings.Split(string(args), "\n")
-		labeled := slices.Contains(lines, "--label="+want)
+		found := slices.Contains(lines, "--label="+want)
 		for i := range lines[:max(len(lines)-1, 0)] {
-			labeled = labeled || lines[i] == "--label" && lines[i+1] == want
+			found = found || lines[i] == "--label" && lines[i+1] == want
 		}
-		if !labeled {
+		if !found {
 			t.Errorf("docker build arguments lack the label %s:\n%s", want, args)
 		}
-	})
+	}
+	t.Run("labeled", labeled)
 
 	t.Run("empty", func(t *testing.T) {
+		// Anchor on a build that is labeled, so this binary knows the flag
+		// even under a focused -run; an unknown flag also names --source-url.
+		labeled(t)
+		if t.Failed() {
+			t.FailNow()
+		}
 		if err := os.Remove(argsFile); err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
