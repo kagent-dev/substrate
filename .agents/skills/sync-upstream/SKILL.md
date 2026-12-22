@@ -76,6 +76,11 @@ branch as an implicit side effect.
    applicable behavior without replacing the chart's dataplane. The render
    check excludes preserved manifests, so passing it alone does not establish
    parity. Keep `kagent-charts/substrate-crds/templates` aligned with generated CRDs.
+   `charts/` is upstream's chart. The fork publishes only `kagent-charts/`, so
+   drop upstream's `Publish charts` step from the `images` job in
+   `.github/workflows/release.yaml`. It merges without a conflict and would
+   push upstream's chart to `oci://ghcr.io/agent-substrate/substrate/charts`
+   from a fork release.
 4. Create exactly one sync merge commit on top of the recorded fork tip, using
    `git commit -s` with the configured human identity. Fold conflict resolutions
    and integration fixes into that commit with `git commit --amend -s`. Keep
