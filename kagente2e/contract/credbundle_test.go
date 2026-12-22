@@ -15,9 +15,11 @@
 package contract
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -31,14 +33,18 @@ import (
 )
 
 // TestCredBundleECKeys covers the Kagent blocks in
-// internal/credbundle/credbundle.go that accept SEC 1 "EC PRIVATE KEY" blocks
-// as well as PKCS#8, so bundles written by tools that emit SEC 1 load.
+// internal/credbundle/credbundle.go that accept SEC 1 "EC PRIVATE KEY" and
+// PKCS#1 "RSA PRIVATE KEY" blocks as well as PKCS#8, so bundles written by
+// tools that emit those formats load.
 func TestCredBundleECKeys(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	certDER := selfSigned(t, key)
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	sec1, err := x509.MarshalECPrivateKey(key)
 	if err != nil {
@@ -53,21 +59,26 @@ func TestCredBundleECKeys(t *testing.T) {
 		name      string
 		blockType string
 		der       []byte
+		key       crypto.Signer
 	}{
 		// Given a credential bundle with an "EC PRIVATE KEY" P-384 key and its certificate
 		// When credbundle.Parse loads it
 		// Then it returns the P-384 key paired with the certificate.
-		{"SEC 1 EC PRIVATE KEY loads", "EC PRIVATE KEY", sec1},
+		{"SEC 1 EC PRIVATE KEY loads", "EC PRIVATE KEY", sec1, key},
 		// Given a credential bundle with a PKCS#8 "PRIVATE KEY" P-384 key
 		// When credbundle.Parse loads it
 		// Then it still loads, so the Kagent change kept upstream's format.
-		{"PKCS#8 PRIVATE KEY still loads", "PRIVATE KEY", pkcs8},
+		{"PKCS#8 PRIVATE KEY still loads", "PRIVATE KEY", pkcs8, key},
+		// Given a credential bundle with a PKCS#1 "RSA PRIVATE KEY" and its certificate
+		// When credbundle.Parse loads it
+		// Then it returns the RSA key paired with the certificate.
+		{"PKCS#1 RSA PRIVATE KEY loads", "RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(rsaKey), rsaKey},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "bundle.pem")
 			bundle := append(
 				pem.EncodeToMemory(&pem.Block{Type: tc.blockType, Bytes: tc.der}),
-				pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})...)
+				pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: selfSigned(t, tc.key)})...)
 			if err := os.WriteFile(path, bundle, 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -75,21 +86,21 @@ func TestCredBundleECKeys(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Parse: %v", err)
 			}
-			got, ok := cert.PrivateKey.(*ecdsa.PrivateKey)
+			got, ok := cert.PrivateKey.(crypto.Signer)
 			if !ok {
-				t.Fatalf("private key is %T, want *ecdsa.PrivateKey", cert.PrivateKey)
+				t.Fatalf("private key is %T, want a crypto.Signer", cert.PrivateKey)
 			}
-			if !got.Equal(key) {
+			if !got.(interface{ Equal(crypto.PrivateKey) bool }).Equal(tc.key) {
 				t.Fatal("parsed key differs from the written key")
 			}
-			if !got.PublicKey.Equal(cert.Leaf.PublicKey) {
+			if !got.Public().(interface{ Equal(crypto.PublicKey) bool }).Equal(cert.Leaf.PublicKey) {
 				t.Fatal("parsed key does not match the leaf certificate")
 			}
 		})
 	}
 }
 
-func selfSigned(t *testing.T, key *ecdsa.PrivateKey) []byte {
+func selfSigned(t *testing.T, key crypto.Signer) []byte {
 	t.Helper()
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(1),
@@ -97,7 +108,7 @@ func selfSigned(t *testing.T, key *ecdsa.PrivateKey) []byte {
 		NotBefore:    time.Now().Add(-time.Minute),
 		NotAfter:     time.Now().Add(time.Hour),
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
 	if err != nil {
 		t.Fatal(err)
 	}

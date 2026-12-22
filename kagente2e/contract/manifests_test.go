@@ -29,11 +29,14 @@ import (
 	"go.ate.dev/substrate/kagente2e/forktest"
 )
 
-// podCertificateDirs holds the YAML that installs apply: manifests/, and the
-// CSI hostpath driver that ate-setup's setupCSIHostpath builds and applies.
+// podCertificateDirs holds the YAML that installs and E2E suites apply:
+// manifests/, the CSI hostpath driver that ate-setup's setupCSIHostpath
+// builds and applies, and the egressauthz suite's egressprobe Pod. A file
+// named here is read whatever its extension.
 var podCertificateDirs = []string{
 	"manifests",
 	"hack/third_party/csi-driver-host-path/deploy",
+	"internal/e2e/fixtures/testserver/egressprobe.yaml.tmpl",
 }
 
 // podCertificateFiles hold the marked podCertificate projections. Each must
@@ -51,11 +54,12 @@ var podCertificateFiles = []string{
 	"manifests/ate-install/postgres/postgres.yaml",
 	"manifests/egress-credential-injection/k8s-credential-provider.yaml",
 	"hack/third_party/csi-driver-host-path/deploy/csi-hostpath-testing.yaml",
+	"internal/e2e/fixtures/testserver/egressprobe.yaml.tmpl",
 }
 
 // TestManifestPodCertificatesP384 covers the Kagent keyType blocks in the
-// podCertificate projections under manifests/ and in the CSI hostpath driver
-// that ate-setup applies.
+// podCertificate projections under manifests/, in the CSI hostpath driver
+// that ate-setup applies, and in the egressauthz suite's egressprobe Pod.
 //
 //	Scenario: every pod certificate requests a P-384 key
 //	  Given the YAML under podCertificateDirs, including YAML held in strings
@@ -82,8 +86,9 @@ func TestManifestPodCertificatesP384(t *testing.T) {
 // under root/dir and counts them in found by repository-relative path.
 func walkPodCertificates(t *testing.T, root, dir string, found map[string]int) {
 	t.Helper()
-	err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".yaml") {
+	start := filepath.Join(root, dir)
+	err := filepath.WalkDir(start, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || (path != start && !strings.HasSuffix(path, ".yaml")) {
 			return err
 		}
 		data, err := os.ReadFile(path)

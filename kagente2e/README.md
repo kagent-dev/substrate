@@ -54,9 +54,10 @@ Each scenario is written in Given/When/Then form in its test's doc comment.
 |---|---|---|
 | CA root key is P-384 and survives a marshal round trip | `internal/localca/localca.go` | `contract/TestLocalCAP384` |
 | JWT pool signs ES384 and publishes a P-384 JWK | `internal/localjwtauthority/*.go` | `contract/TestLocalJWTAuthorityES384` |
-| SEC 1 and PKCS#8 EC keys load from a credential bundle | `internal/credbundle` | `contract/TestCredBundleECKeys` |
+| SEC 1 and PKCS#8 EC keys and PKCS#1 RSA keys load from a credential bundle | `internal/credbundle` | `contract/TestCredBundleECKeys` |
 | Pod identity requests use a P-384 key | `internal/podidentity/podidentity.go` | `contract/TestPodIdentityP384` |
-| Every podCertificate projection in `manifests/` and the CSI hostpath driver requests `ECDSAP384` | `manifests/ate-install/**/*.yaml`, `manifests/egress-credential-injection/*.yaml`, `hack/third_party/csi-driver-host-path/deploy/csi-hostpath-testing.yaml` | `contract/TestManifestPodCertificatesP384` |
+| Every podCertificate projection in `manifests/`, the CSI hostpath driver and the egressprobe test Pod requests `ECDSAP384` | `manifests/ate-install/**/*.yaml`, `manifests/egress-credential-injection/*.yaml`, `hack/third_party/csi-driver-host-path/deploy/csi-hostpath-testing.yaml`, `internal/e2e/fixtures/testserver/egressprobe.yaml.tmpl` | `contract/TestManifestPodCertificatesP384` |
+| E2E test servers with service-DNS TLS request a P-384 certificate | `internal/e2e/serverpod.go` | `contract/TestServiceDNSTLSKeyP384` |
 | The CSI NFS setup script's podCertificate projection requests `ECDSAP384` | `hack/setup-csi-nfs-kind.sh` | `contract/TestScriptPodCertificatesP384` |
 | agentgateway refuses a repeated `ate-target-actor` header on every actor route | `manifests/ate-install/components/agentgateway{,-static-mtls}/configmap.yaml` | `contract/TestAgentgatewayRejectsDuplicateActorHeader` |
 | Egress agentgateway mints P-384 leaves | `manifests/ate-install/components/agentgateway/kustomization.yaml` | `contract/TestAgentgatewayEgressCurveP384` |
