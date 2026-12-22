@@ -29,15 +29,16 @@ server. It defaults to `ate-system`. Set `postgresClientServiceAccount` to the A
 server ServiceAccount name; it defaults to `ate-api-server`. Other application
 release names prefix this name (for example, `team-ate-api-server`).
 
-Set `postgresGatewayServiceAccount` to the egress gateway's ServiceAccount name,
-in the same namespace. It defaults to `atenet-egress` and may request only the
-login of the gateway's catalog, `agentgateway_user`. An empty value allows none.
-
 Use `postgresClients` to authorize additional service accounts to request fixed
 PostgreSQL login identities. Entries use
 `namespace/service-account=username[,username]` form. The controller refuses
 to start when an entry names `postgres`, `substrate_owner_user` or
 `substrate_readwrite_user`.
+
+The default list holds `ate-system/atenet-egress=agentgateway_user`, the login of
+the egress gateway's catalog. Helm replaces lists, so when you set your own,
+repeat that entry if you turn the catalog on. Change its namespace if Substrate
+runs outside `ate-system`.
 
 Configure the controller image through `image.registry`, `image.repository`,
 and `image.tag`. `global.imageRegistry` overrides the registry, and

@@ -33,15 +33,14 @@ nodeSelector:
 postgresClientNamespace: ate-system
 # Service account used by the Substrate API server.
 postgresClientServiceAccount: ate-api-server
-# Service account of the egress gateway, in postgresClientNamespace. It may
-# request a certificate for the gateway's catalog login, agentgateway_user.
-# Empty allows none.
-postgresGatewayServiceAccount: atenet-egress
 
 # Additional service accounts allowed to request PostgreSQL login certificates.
 # Each entry uses namespace/service-account=username[,username] form and may
-# not name postgres, substrate_owner_user or substrate_readwrite_user.
-postgresClients: []
+# not name postgres, substrate_owner_user or substrate_readwrite_user. The
+# default is the egress gateway's catalog login. Setting this replaces the whole
+# list, so repeat that entry if the gateway keeps a catalog.
+postgresClients:
+- ate-system/atenet-egress=agentgateway_user
 
 global:
   imageRegistry: ""

@@ -16,9 +16,17 @@ suite: PostgreSQL certificate clients
 templates:
 - pod-certificate-controller.yaml
 tests:
-- it: lets the egress gateway request its catalog login next to other clients
+- it: lets the egress gateway request its catalog login by default
+  documentSelector:
+    path: kind
+    value: Deployment
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].args
+      content: --postgres-client=ate-system/atenet-egress=agentgateway_user
+
+- it: replaces the default clients with the ones given
   set:
-    postgresClientNamespace: team
     postgresClients: [app/controller=app_rw]
   documentSelector:
     path: kind
@@ -26,18 +34,7 @@ tests:
   asserts:
   - contains:
       path: spec.template.spec.containers[0].args
-      content: --postgres-client=team/atenet-egress=agentgateway_user
-  - contains:
-      path: spec.template.spec.containers[0].args
       content: --postgres-client=app/controller=app_rw
-
-- it: allows no gateway login without a service account
-  set:
-    postgresGatewayServiceAccount: ""
-  documentSelector:
-    path: kind
-    value: Deployment
-  asserts:
   - notContains:
       path: spec.template.spec.containers[0].args
       content: --postgres-client=ate-system/atenet-egress=agentgateway_user
