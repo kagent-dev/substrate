@@ -20,6 +20,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -94,11 +95,25 @@ func TestCredBundleECKeys(t *testing.T) {
 			if !got.(interface{ Equal(crypto.PrivateKey) bool }).Equal(tc.key) {
 				t.Fatal("parsed key differs from the written key")
 			}
-			if !got.Public().(interface{ Equal(crypto.PublicKey) bool }).Equal(cert.Leaf.PublicKey) {
+			if !got.Public().(interface{ Equal(crypto.PublicKey) bool }).Equal(leafPublicKey(t, cert)) {
 				t.Fatal("parsed key does not match the leaf certificate")
 			}
 		})
 	}
+}
+
+// leafPublicKey parses the first certificate of the chain rather than
+// relying on the optional Leaf field.
+func leafPublicKey(t *testing.T, cert *tls.Certificate) crypto.PublicKey {
+	t.Helper()
+	if len(cert.Certificate) == 0 {
+		t.Fatal("certificate chain is empty")
+	}
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		t.Fatalf("parsing the leaf certificate: %v", err)
+	}
+	return leaf.PublicKey
 }
 
 func selfSigned(t *testing.T, key crypto.Signer) []byte {

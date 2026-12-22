@@ -18,9 +18,9 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/pem"
 	"math/big"
 	"testing"
 	"time"
@@ -91,7 +91,7 @@ func TestLocalCAP384(t *testing.T) {
 
 	// Given a P-384 CA
 	// When its key and certificate are exported as PEM for a TLS server
-	// Then both parse back and the key matches the certificate.
+	// Then they load as a TLS key pair with a P-384 key.
 	t.Run("P-384 CA exports TLS PEM", func(t *testing.T) {
 		ca := p384Pool(t).CAs[0]
 		keyPEM, err := ca.TLSPrivateKeyPEM()
@@ -102,18 +102,18 @@ func TestLocalCAP384(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		block, _ := pem.Decode(keyPEM)
-		key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+		// X509KeyPair accepts any PEM key encoding and checks that the key
+		// matches the certificate.
+		pair, err := tls.X509KeyPair(certPEM, keyPEM)
 		if err != nil {
-			t.Fatalf("parsing exported key: %v", err)
+			t.Fatalf("loading the exported key pair: %v", err)
 		}
-		block, _ = pem.Decode(certPEM)
-		cert, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			t.Fatalf("parsing exported certificate: %v", err)
+		key, ok := pair.PrivateKey.(*ecdsa.PrivateKey)
+		if !ok {
+			t.Fatalf("exported key is %T, want ECDSA P-384", pair.PrivateKey)
 		}
-		if !key.(*ecdsa.PrivateKey).PublicKey.Equal(cert.PublicKey) {
-			t.Fatal("exported key does not match exported certificate")
+		if key.Curve != elliptic.P384() {
+			t.Fatalf("exported key curve is %s, want P-384", key.Curve.Params().Name)
 		}
 	})
 }

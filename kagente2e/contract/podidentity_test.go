@@ -88,7 +88,7 @@ func TestPodIdentityP384(t *testing.T) {
 		if key.Curve != elliptic.P384() {
 			t.Fatalf("private key curve is %s, want P-384", key.Curve.Params().Name)
 		}
-		if !key.PublicKey.Equal(cert.Leaf.PublicKey) {
+		if !key.PublicKey.Equal(leafPublicKey(t, &cert)) {
 			t.Fatal("private key does not match the issued leaf")
 		}
 	})
