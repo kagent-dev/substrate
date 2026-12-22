@@ -91,8 +91,10 @@ type WorkerPoolReconciler struct {
 	RouterServiceAccount string
 	// DNSEgressPolicy is the --dns-egress-policy mode propagated to worker pods.
 	DNSEgressPolicy string
+	// --- Start Kagent ---
 	// WorkerExtraArgs are appended verbatim to the worker container's arguments.
 	WorkerExtraArgs []string
+	// --- End Kagent ---
 	// PreviewGates are the names of the controller's enabled preview gates,
 	// propagated to worker pods.
 	PreviewGates []string
@@ -347,7 +349,9 @@ func (r *WorkerPoolReconciler) applyDeployment(ctx context.Context, wp *atev1.Wo
 		LogsExporter:         r.OTelLogsExporter,
 		TracesExporter:       r.OTelTracesExporter,
 		MetricsExporter:      r.OTelMetricsExporter,
+		// --- Start Kagent ---
 	}, r.WorkerPprof, r.SystemNamespace, r.AteletServiceAccount, r.RouterServiceAccount, r.DNSEgressPolicy, r.PreviewGates, r.WorkerExtraArgs...)
+	// --- End Kagent ---
 	if err := r.Apply(ctx, depAC, client.FieldOwner(workerPoolFieldOwner), client.ForceOwnership); err != nil {
 		return fmt.Errorf("failed to apply Deployment: %w", err)
 	}

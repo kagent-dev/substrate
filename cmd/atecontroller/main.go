@@ -99,7 +99,9 @@ var (
 
 	workerSyncConcurrency = pflag.Int("worker-sync-concurrency", 2, "Number of concurrent worker goroutines reconciling worker pods into the Worker registry. Defaults to 2.")
 
+	// --- Start Kagent ---
 	workerExtraArgs = pflag.StringArray("worker-extra-arg", nil, "An argument appended verbatim to every worker container's arguments. Repeat it for more than one; values are not split on commas.")
+	// --- End Kagent ---
 	dnsEgressPolicy = pflag.String("dns-egress-policy", "", "DNS egress policy enforcement mode propagated to worker pods (must be "+egresspolicy.DNSEgressPolicyEnforceInAtunnel+").")
 
 	workerPprof = pflag.Bool("worker-pprof", false,
@@ -286,10 +288,12 @@ func main() {
 		AteletServiceAccount: *ateletServiceAccount,
 		RouterServiceAccount: *routerServiceAccount,
 		DNSEgressPolicy:      *dnsEgressPolicy,
-		WorkerExtraArgs:      *workerExtraArgs,
-		PreviewGates:         previewGates.Enabled(),
-		Recorder:             mgr.GetEventRecorder("workerpool-controller"),
-		APIReader:            mgr.GetAPIReader(),
+		// --- Start Kagent ---
+		WorkerExtraArgs: *workerExtraArgs,
+		// --- End Kagent ---
+		PreviewGates: previewGates.Enabled(),
+		Recorder:     mgr.GetEventRecorder("workerpool-controller"),
+		APIReader:    mgr.GetAPIReader(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "WorkerPool")
 		os.Exit(1)

@@ -27,7 +27,9 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	// --- Start Kagent ---
 	"strings"
+	// --- End Kagent ---
 	"time"
 
 	"go.opentelemetry.io/otel/metric"
@@ -76,9 +78,11 @@ type Config struct {
 	EgressTrustBundle string
 	// DNSEgressPolicy selects the DNS egress policy enforcement mode.
 	DNSEgressPolicy string
+	// --- Start Kagent ---
 	// DNSStaticHosts is a comma-separated list of names the DNS relay answers
 	// itself; see dns.Relay.SetStaticHosts. Empty answers none.
 	DNSStaticHosts string
+	// --- End Kagent ---
 }
 
 // RegisterFlags registers the atunnel flags on fs and returns the Config they
@@ -96,7 +100,9 @@ func RegisterFlags(fs FlagSet) *Config {
 	fs.StringVar(&c.EgressListenAddress, "atunnel-egress-listen-address", "0.0.0.0:15001", "Address for transparently intercepted actor egress TCP")
 	fs.StringVar(&c.EgressTrustBundle, "atunnel-egress-trust-bundle", "/run/servicedns.podcert.ate.dev/trust-bundle.pem", "Service DNS trust bundle for the remote egress gateway")
 	fs.StringVar(&c.DNSEgressPolicy, "dns-egress-policy", "", "DNS egress policy enforcement mode (must be "+egresspolicy.DNSEgressPolicyEnforceInAtunnel+")")
+	// --- Start Kagent ---
 	fs.StringVar(&c.DNSStaticHosts, "dns-static-hosts", "", "Comma-separated names the DNS relay answers itself with a dummy address, for hosts the egress gateway serves and no resolver knows")
+	// --- End Kagent ---
 	return c
 }
 
@@ -137,11 +143,13 @@ func Start(ctx context.Context, cfg Config, upstream string, meter metric.Meter)
 	if err != nil {
 		return nil, fmt.Errorf("configuring DNS relay: %w", err)
 	}
+	// --- Start Kagent ---
 	if cfg.DNSStaticHosts != "" {
 		if err := dnsRelay.SetStaticHosts(strings.Split(cfg.DNSStaticHosts, ",")); err != nil {
 			return nil, fmt.Errorf("configuring DNS relay: %w", err)
 		}
 	}
+	// --- End Kagent ---
 	ateletTLS, err := ateletdial.TLSConfig(cfg.CredentialBundle, cfg.TrustBundle, cfg.BrokerIdentity)
 	if err != nil {
 		return nil, fmt.Errorf("configuring the atelet connection: %w", err)

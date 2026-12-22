@@ -68,3 +68,16 @@ func staticHostReply(hdr dnsmessage.Header, q dnsmessage.Question) []byte {
 	}
 	return protocol.NoDataPacket(hdr, q)
 }
+
+// SetStaticHosts makes the relay answer an A question for each of names with
+// a fixed dummy address instead of asking a resolver, when the actor's egress
+// policy allows the name. It is for names the egress gateway serves itself.
+// Call it before the relay serves.
+func (r *Relay) SetStaticHosts(names []string) error {
+	hosts, err := newStaticHosts(names)
+	if err != nil {
+		return err
+	}
+	r.staticHosts = hosts
+	return nil
+}

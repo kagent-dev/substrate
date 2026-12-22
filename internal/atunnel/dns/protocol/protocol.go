@@ -320,67 +320,26 @@ func responseHeader(hdr dnsmessage.Header, rcode dnsmessage.RCode) dnsmessage.He
 // lifetime from that record (RFC 2308 section 5), so they do not cache this
 // one; without an SOA record some, such as dnspython, cache it indefinitely.
 func NXDomainPacket(hdr dnsmessage.Header, q dnsmessage.Question) []byte {
-	return negativePacket(hdr, dnsmessage.RCodeNameError, q)
-}
-
-// NoDataPacket returns a serialized NOERROR response to the question q with
-// no answer: the name exists and has no record of the type asked for. Like
-// NXDomainPacket, it carries an SOA record that keeps resolvers from caching
-// it.
-func NoDataPacket(hdr dnsmessage.Header, q dnsmessage.Question) []byte {
-	return negativePacket(hdr, dnsmessage.RCodeSuccess, q)
-}
-
-// negativePacket returns a serialized response to the question q with rcode,
-// no answer, and a root SOA record whose TTL and MINIMUM are both 0.
-func negativePacket(hdr dnsmessage.Header, rcode dnsmessage.RCode, q dnsmessage.Question) []byte {
 	root := dnsmessage.MustNewName(".")
-	b := dnsmessage.NewBuilder(nil, responseHeader(hdr, rcode))
+	b := dnsmessage.NewBuilder(nil, responseHeader(hdr, dnsmessage.RCodeNameError))
 	if err := b.StartQuestions(); err != nil {
-		return ErrorPacket(hdr, rcode, &q)
+		return ErrorPacket(hdr, dnsmessage.RCodeNameError, &q)
 	}
 	if err := b.Question(q); err != nil {
-		return ErrorPacket(hdr, rcode, &q)
+		return ErrorPacket(hdr, dnsmessage.RCodeNameError, &q)
 	}
 	if err := b.StartAuthorities(); err != nil {
-		return ErrorPacket(hdr, rcode, &q)
+		return ErrorPacket(hdr, dnsmessage.RCodeNameError, &q)
 	}
 	if err := b.SOAResource(
 		dnsmessage.ResourceHeader{Name: root, Class: dnsmessage.ClassINET, TTL: 0},
 		dnsmessage.SOAResource{NS: root, MBox: root, MinTTL: 0},
 	); err != nil {
-		return ErrorPacket(hdr, rcode, &q)
+		return ErrorPacket(hdr, dnsmessage.RCodeNameError, &q)
 	}
 	out, err := b.Finish()
 	if err != nil {
-		return ErrorPacket(hdr, rcode, &q)
-	}
-	return out
-}
-
-// AddressPacket returns a serialized response to the question q whose answer
-// is one A record holding addr, cacheable for ttl seconds. If the response
-// cannot be built, it returns a SERVFAIL response.
-func AddressPacket(hdr dnsmessage.Header, q dnsmessage.Question, addr [4]byte, ttl uint32) []byte {
-	b := dnsmessage.NewBuilder(nil, responseHeader(hdr, dnsmessage.RCodeSuccess))
-	if err := b.StartQuestions(); err != nil {
-		return ErrorPacket(hdr, dnsmessage.RCodeServerFailure, &q)
-	}
-	if err := b.Question(q); err != nil {
-		return ErrorPacket(hdr, dnsmessage.RCodeServerFailure, &q)
-	}
-	if err := b.StartAnswers(); err != nil {
-		return ErrorPacket(hdr, dnsmessage.RCodeServerFailure, &q)
-	}
-	if err := b.AResource(
-		dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: ttl},
-		dnsmessage.AResource{A: addr},
-	); err != nil {
-		return ErrorPacket(hdr, dnsmessage.RCodeServerFailure, &q)
-	}
-	out, err := b.Finish()
-	if err != nil {
-		return ErrorPacket(hdr, dnsmessage.RCodeServerFailure, &q)
+		return ErrorPacket(hdr, dnsmessage.RCodeNameError, &q)
 	}
 	return out
 }

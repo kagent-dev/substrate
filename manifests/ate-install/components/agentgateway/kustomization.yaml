@@ -42,7 +42,9 @@ patches:
         path: /spec/template/spec/containers/0
         value:
           name: agentgateway
+          # --- Start Kagent ---
           image: cr.agentgateway.dev/agentgateway:v0.0.0-alpha.ffb1aa09@sha256:974879b9da6c853bd078f360acc05d2daea0da86235d0d7788ed6a60573a5ca7
+          # --- End Kagent ---
           args:
           - -f
           - /etc/agentgateway/config.yaml
@@ -121,7 +123,9 @@ patches:
         path: /spec/template/spec/containers/0
         value:
           name: agentgateway
+          # --- Start Kagent ---
           image: cr.agentgateway.dev/agentgateway:v0.0.0-alpha.ffb1aa09@sha256:974879b9da6c853bd078f360acc05d2daea0da86235d0d7788ed6a60573a5ca7
+          # --- End Kagent ---
           args:
           - -f
           - /etc/agentgateway/config.yaml
