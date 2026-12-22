@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -136,54 +137,70 @@ func TestStartupFlags(t *testing.T) {
 // its callers.
 //
 //	Scenario: ateapi still logs the startup record
-//	  Given cmd/ateapi/main.go
-//	  When its syntax tree is read
+//	  Given the non-test Go files of cmd/ateapi
+//	  When their syntax trees are read
 //	  Then a function holds the message AteapiStartupFlags looks for
-//	  And main is, or calls, that function
+//	  And main reaches that function through package-level functions
+//
+// Only the message is pinned. The logger may move between files or behind
+// helpers without failing this test.
 func TestStartupRecordLogged(t *testing.T) {
 	root, err := RepoRoot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, "cmd", "ateapi", "main.go"), nil, 0)
+	paths, err := filepath.Glob(filepath.Join(root, "cmd", "ateapi", "*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	fset := token.NewFileSet()
 	funcs := map[string]*ast.FuncDecl{}
-	logger := ""
-	for _, decl := range file.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Recv != nil || fn.Body == nil {
+	loggers := map[string]bool{}
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
 			continue
 		}
-		funcs[fn.Name.Name] = fn
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			if lit, ok := n.(*ast.BasicLit); ok && lit.Value == strconv.Quote(startupRecord) {
-				logger = fn.Name.Name
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil || fn.Body == nil {
+				continue
+			}
+			funcs[fn.Name.Name] = fn
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if lit, ok := n.(*ast.BasicLit); ok && lit.Value == strconv.Quote(startupRecord) {
+					loggers[fn.Name.Name] = true
+				}
+				return true
+			})
+		}
+	}
+	if len(loggers) == 0 {
+		t.Fatalf("cmd/ateapi no longer logs %q; update startupRecord in forktest.go to its startup flag record", startupRecord)
+	}
+	if _, ok := funcs["main"]; !ok {
+		t.Fatal("cmd/ateapi has no main function")
+	}
+	// Any reference to a package-level function counts, so one passed as a
+	// value is followed too.
+	seen := map[string]bool{"main": true}
+	queue := []string{"main"}
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+		if loggers[name] {
+			return
+		}
+		ast.Inspect(funcs[name].Body, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && funcs[id.Name] != nil && !seen[id.Name] {
+				seen[id.Name] = true
+				queue = append(queue, id.Name)
 			}
 			return true
 		})
 	}
-	if logger == "" {
-		t.Fatalf("cmd/ateapi/main.go no longer logs %q; update startupRecord in forktest.go to its startup flag record", startupRecord)
-	}
-	if logger == "main" {
-		return
-	}
-	main, ok := funcs["main"]
-	if !ok {
-		t.Fatal("cmd/ateapi/main.go has no main function")
-	}
-	called := false
-	ast.Inspect(main.Body, func(n ast.Node) bool {
-		if call, ok := n.(*ast.CallExpr); ok {
-			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == logger {
-				called = true
-			}
-		}
-		return true
-	})
-	if !called {
-		t.Errorf("cmd/ateapi/main.go: main no longer calls %s, which logs %q", logger, startupRecord)
-	}
+	t.Errorf("cmd/ateapi: main no longer reaches the function that logs %q", startupRecord)
 }

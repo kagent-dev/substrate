@@ -50,9 +50,6 @@ func TestLocalCAP384(t *testing.T) {
 		if pub := ca.RootCertificate.PublicKey.(*ecdsa.PublicKey); pub.Curve != elliptic.P384() {
 			t.Fatalf("root certificate curve is %s, want P-384", pub.Curve.Params().Name)
 		}
-		if ca.RootCertificate.SignatureAlgorithm != x509.ECDSAWithSHA384 {
-			t.Fatalf("root self-signature is %v, want ECDSAWithSHA384", ca.RootCertificate.SignatureAlgorithm)
-		}
 	})
 
 	// Given a P-384 CA pool

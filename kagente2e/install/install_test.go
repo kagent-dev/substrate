@@ -105,23 +105,45 @@ func TestAdminPoolDefaults(t *testing.T) {
 	})
 
 	t.Run("make-jwt-pool and add-jwt-key default to ES384", func(t *testing.T) {
-		mustRun(t, bin, "admin", "make-jwt-pool", "--secret-namespace", ns, "--name", "jwt-pool")
-		mustRun(t, bin, "admin", "add-jwt-key", "--secret-namespace", ns, "--name", "jwt-pool")
-		secret, err := secrets.Get(ctx, "jwt-pool", metav1.GetOptions{})
-		if err != nil {
-			t.Fatalf("reading the JWT pool Secret: %v", err)
-		}
-		pool, err := localjwtauthority.Unmarshal(secret.Data["pool"])
-		if err != nil {
-			t.Fatalf("decoding the JWT pool: %v", err)
-		}
-		if len(pool.Authorities) != 2 {
-			t.Fatalf("JWT pool has %d authorities, want 2", len(pool.Authorities))
-		}
-		for _, a := range pool.Authorities {
-			if a.Algorithm != "ES384" {
-				t.Errorf("authority %s uses %s, want ES384", a.ID, a.Algorithm)
+		readPool := func() map[string]string {
+			t.Helper()
+			secret, err := secrets.Get(ctx, "jwt-pool", metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("reading the JWT pool Secret: %v", err)
 			}
+			pool, err := localjwtauthority.Unmarshal(secret.Data["pool"])
+			if err != nil {
+				t.Fatalf("decoding the JWT pool: %v", err)
+			}
+			algs := map[string]string{}
+			for _, a := range pool.Authorities {
+				algs[a.ID] = a.Algorithm
+			}
+			return algs
+		}
+		mustRun(t, bin, "admin", "make-jwt-pool", "--secret-namespace", ns, "--name", "jwt-pool")
+		made := readPool()
+		if len(made) == 0 {
+			t.Fatal("make-jwt-pool created no authority")
+		}
+		for id, alg := range made {
+			if alg != "ES384" {
+				t.Errorf("make-jwt-pool authority %s uses %s, want ES384", id, alg)
+			}
+		}
+		mustRun(t, bin, "admin", "add-jwt-key", "--secret-namespace", ns, "--name", "jwt-pool")
+		added := 0
+		for id, alg := range readPool() {
+			if _, ok := made[id]; ok {
+				continue
+			}
+			added++
+			if alg != "ES384" {
+				t.Errorf("add-jwt-key authority %s uses %s, want ES384", id, alg)
+			}
+		}
+		if added == 0 {
+			t.Error("add-jwt-key added no authority")
 		}
 		for _, cmd := range []string{"make-jwt-pool", "add-jwt-key"} {
 			out, err := run(t, bin, "admin", cmd, "--help")

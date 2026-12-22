@@ -36,14 +36,14 @@ import (
 //	Scenario: a new actor JWT pool signs with ES384 unless told otherwise
 //	  Given an empty namespace
 //	  When ate-setup creates the JWT authority pool without --actor-jwt-algorithm
-//	  Then the pool's only authority uses ES384
+//	  Then every authority in the pool uses ES384
 //
 //	Scenario: ES384 is an accepted algorithm and an unknown one is refused
 //	  Given an empty namespace
 //	  When ate-setup creates the pool with --actor-jwt-algorithm ES384
-//	  Then the pool's only authority uses ES384
-//	  When it is run with --actor-jwt-algorithm ES512
-//	  Then it fails naming ES384, ES256 and RS256, and creates no pool
+//	  Then every authority in the pool uses ES384
+//	  When it is run with an algorithm no version supports
+//	  Then it fails naming ES384 among the accepted algorithms, and creates no pool
 func TestActorJWTAlgorithm(t *testing.T) {
 	for _, tc := range []struct {
 		name, namespace string
@@ -62,22 +62,23 @@ func TestActorJWTAlgorithm(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unmarshaling the JWT pool: %v", err)
 			}
-			if len(pool.Authorities) != 1 || pool.Authorities[0].Algorithm != "ES384" {
-				var algs []string
-				for _, a := range pool.Authorities {
-					algs = append(algs, a.Algorithm)
+			if len(pool.Authorities) == 0 {
+				t.Fatal("JWT pool has no authorities")
+			}
+			for _, a := range pool.Authorities {
+				if a.Algorithm != "ES384" {
+					t.Errorf("JWT pool authority %s uses %s, want ES384", a.ID, a.Algorithm)
 				}
-				t.Errorf("JWT pool authorities use %v, want one ES384 authority", algs)
 			}
 		})
 	}
 
-	t.Run("ES512", func(t *testing.T) {
-		const namespace = "jwt-es512"
+	t.Run("unknown", func(t *testing.T) {
+		const namespace = "jwt-unknown"
 		createNamespace(t, namespace)
-		out, err := runAteSetup(t, "create", "jwt-authority-pool", "--kubeconfig", kubeconfig, "--namespace", namespace, "--actor-jwt-algorithm", "ES512")
-		if err == nil || !strings.Contains(out, "ES384, ES256 or RS256") {
-			t.Errorf("ate-setup with ES512: error = %v, want a refusal naming ES384, ES256 or RS256; output:\n%s", err, out)
+		out, err := runAteSetup(t, "create", "jwt-authority-pool", "--kubeconfig", kubeconfig, "--namespace", namespace, "--actor-jwt-algorithm", "not-an-algorithm")
+		if err == nil || !strings.Contains(out, "ES384") {
+			t.Errorf("ate-setup with an unknown algorithm: error = %v, want a refusal naming ES384; output:\n%s", err, out)
 		}
 		_, err = kube.CoreV1().Secrets(namespace).Get(t.Context(), "actor-id-jwt-pool", metav1.GetOptions{})
 		if !apierrors.IsNotFound(err) {
@@ -169,16 +170,24 @@ exit 17
 	}
 
 	t.Run("labeled", func(t *testing.T) {
+		// The fake docker records its arguments and exits nonzero, so the
+		// recorded arguments are the evidence it ran.
 		out, err := publish(source)
-		if err == nil || !strings.Contains(out, "exit status 17") {
-			t.Fatalf("ate-setup publish release-images: error = %v, want the fake docker to stop it; output:\n%s", err, out)
+		if err == nil {
+			t.Fatalf("ate-setup publish release-images succeeded, want the fake docker to stop it; output:\n%s", out)
 		}
 		args, err := os.ReadFile(argsFile)
 		if err != nil {
-			t.Fatalf("reading docker's arguments: %v", err)
+			t.Fatalf("reading docker's arguments, so the fake docker never ran: %v; output:\n%s", err, out)
 		}
-		if want := "--label=org.opencontainers.image.source=" + source; !slices.Contains(strings.Split(string(args), "\n"), want) {
-			t.Errorf("docker build arguments lack %s:\n%s", want, args)
+		want := "org.opencontainers.image.source=" + source
+		lines := strings.Split(string(args), "\n")
+		labeled := slices.Contains(lines, "--label="+want)
+		for i := range lines[:max(len(lines)-1, 0)] {
+			labeled = labeled || lines[i] == "--label" && lines[i+1] == want
+		}
+		if !labeled {
+			t.Errorf("docker build arguments lack the label %s:\n%s", want, args)
 		}
 	})
 

@@ -35,7 +35,8 @@ import (
 // TestCredBundleECKeys covers the Kagent blocks in
 // internal/credbundle/credbundle.go that accept SEC 1 "EC PRIVATE KEY" and
 // PKCS#1 "RSA PRIVATE KEY" blocks as well as PKCS#8, so bundles written by
-// tools that emit those formats load.
+// tools that emit those formats load. The PKCS#8 case is upstream behavior,
+// kept as a control that the Kagent blocks didn't break it.
 func TestCredBundleECKeys(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {

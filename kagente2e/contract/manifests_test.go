@@ -39,24 +39,6 @@ var podCertificateDirs = []string{
 	"internal/e2e/fixtures/testserver/egressprobe.yaml.tmpl",
 }
 
-// podCertificateFiles hold the marked podCertificate projections. Each must
-// still have at least one, so a manifest that stops parsing as expected can't
-// pass by having nothing to check.
-var podCertificateFiles = []string{
-	"manifests/ate-install/ate-api-server.yaml",
-	"manifests/ate-install/ate-controller.yaml",
-	"manifests/ate-install/ate-idp-server.yaml",
-	"manifests/ate-install/atelet.yaml",
-	"manifests/ate-install/atenet-egress.yaml",
-	"manifests/ate-install/atenet-router.yaml",
-	"manifests/ate-install/components/fake-data-plane/fake-workersync.yaml",
-	"manifests/ate-install/components/fake-data-plane/kustomization.yaml",
-	"manifests/ate-install/postgres/postgres.yaml",
-	"manifests/egress-credential-injection/k8s-credential-provider.yaml",
-	"hack/third_party/csi-driver-host-path/deploy/csi-hostpath-testing.yaml",
-	"internal/e2e/fixtures/testserver/egressprobe.yaml.tmpl",
-}
-
 // TestManifestPodCertificatesP384 covers the Kagent keyType blocks in the
 // podCertificate projections under manifests/, in the CSI hostpath driver
 // that ate-setup applies, and in the egressauthz suite's egressprobe Pod.
@@ -65,27 +47,27 @@ var podCertificateFiles = []string{
 //	  Given the YAML under podCertificateDirs, including YAML held in strings
 //	  When each podCertificate projection is read
 //	  Then it sets keyType ECDSAP384
-//	  And each file in podCertificateFiles has at least one projection
+//	  And each entry in podCertificateDirs has at least one projection
+//
+// Files are discovered rather than listed, so an upstream rename or a new
+// manifest is checked without editing this test.
 func TestManifestPodCertificatesP384(t *testing.T) {
 	root, err := forktest.RepoRoot()
 	if err != nil {
 		t.Fatalf("finding the repository root: %v", err)
 	}
-	found := map[string]int{}
 	for _, dir := range podCertificateDirs {
-		walkPodCertificates(t, root, dir, found)
-	}
-	for _, f := range podCertificateFiles {
-		if found[f] == 0 {
-			t.Errorf("%s: no podCertificate projection found", f)
+		if walkPodCertificates(t, root, dir) == 0 {
+			t.Errorf("%s: no podCertificate projection found", dir)
 		}
 	}
 }
 
 // walkPodCertificates checks every podCertificate projection in the YAML
-// under root/dir and counts them in found by repository-relative path.
-func walkPodCertificates(t *testing.T, root, dir string, found map[string]int) {
+// under root/dir and returns how many it found.
+func walkPodCertificates(t *testing.T, root, dir string) int {
 	t.Helper()
+	found := 0
 	start := filepath.Join(root, dir)
 	err := filepath.WalkDir(start, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || (path != start && !strings.HasSuffix(path, ".yaml")) {
@@ -107,7 +89,7 @@ func walkPodCertificates(t *testing.T, root, dir string, found map[string]int) {
 				continue
 			}
 			for _, pc := range podCertificates(v) {
-				found[rel]++
+				found++
 				if got := pc["keyType"]; got != "ECDSAP384" {
 					t.Errorf("%s: podCertificate for signer %v has keyType %v, want ECDSAP384", rel, pc["signerName"], got)
 				}
@@ -118,6 +100,7 @@ func walkPodCertificates(t *testing.T, root, dir string, found map[string]int) {
 	if err != nil {
 		t.Fatalf("walking %s: %v", dir, err)
 	}
+	return found
 }
 
 // podCertificateScripts are shell scripts that apply podCertificate
@@ -225,7 +208,7 @@ func TestAgentgatewayRejectsDuplicateActorHeader(t *testing.T) {
 			config := embeddedYAML(t, configMapData(t, rel, "atenet-router-agentgateway-config", "config.yaml"))
 			routes := actorRoutes(config)
 			if len(routes) == 0 {
-				t.Fatal("no route named substrate-actors*")
+				t.Fatal("no route with a substrateIngress policy")
 			}
 			for _, route := range routes {
 				rejected := false
@@ -314,24 +297,29 @@ func TestPostgresPostQuantumKeyExchange(t *testing.T) {
 //
 //	Scenario: egress reaches origins over TLS 1.3
 //	  Given the atenet-egress Envoy config
-//	  When each cluster that originates TLS to an origin is read
+//	  When each cluster with an upstream TLS transport socket is read
 //	  Then its maximum TLS version is TLSv1_3
+//	  And there is at least one such cluster
+//
+// Clusters are found by their transport socket, not by name, so an upstream
+// rename or a new TLS cluster is still checked.
 func TestEgressUpstreamTLS13(t *testing.T) {
 	const rel = "ate-install/atenet-egress.yaml"
 	envoy := embeddedYAML(t, configMapData(t, rel, "atenet-egress", "envoy.yaml"))
-	clusters := map[string]map[string]any{}
+	checked := 0
 	for _, c := range list(child(envoy, "static_resources"), "clusters") {
-		clusters[str(c, "name")] = c
-	}
-	for _, name := range []string{"egress_forward_proxy", "egress_forward_proxy_grpc", "egress_forward_proxy_websocket"} {
-		socket := child(child(clusters[name], "transport_socket"), "typed_config")
+		name := str(c, "name")
+		socket := child(child(c, "transport_socket"), "typed_config")
 		if !strings.HasSuffix(str(socket, "@type"), ".UpstreamTlsContext") {
-			t.Errorf("cluster %q has no upstream TLS transport socket", name)
 			continue
 		}
+		checked++
 		if got := str(child(child(socket, "common_tls_context"), "tls_params"), "tls_maximum_protocol_version"); got != "TLSv1_3" {
 			t.Errorf("cluster %q allows upstream TLS up to %q, want TLSv1_3", name, got)
 		}
+	}
+	if checked == 0 {
+		t.Errorf("%s: no cluster with an upstream TLS transport socket", rel)
 	}
 }
 
@@ -355,8 +343,9 @@ func containersNamed(v any, name string) []map[string]any {
 	return out
 }
 
-// actorRoutes returns the agentgateway routes named substrate-actors*, at the
-// top level and inside bind listeners.
+// actorRoutes returns the agentgateway routes that serve actors, which are the
+// ones with a substrateIngress policy, at the top level and inside bind
+// listeners.
 func actorRoutes(config map[string]any) []map[string]any {
 	var routes []map[string]any
 	routes = append(routes, list(config, "routes")...)
@@ -367,7 +356,7 @@ func actorRoutes(config map[string]any) []map[string]any {
 	}
 	var out []map[string]any
 	for _, r := range routes {
-		if strings.HasPrefix(str(r, "name"), "substrate-actors") {
+		if _, ok := child(r, "policies")["substrateIngress"]; ok {
 			out = append(out, r)
 		}
 	}

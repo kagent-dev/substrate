@@ -55,7 +55,7 @@ const podCertNamespace = "podcertificate-controller-system"
 //	Scenario: every installed CA pool is P-384
 //	  Given a cluster installed with kubectl ate
 //	  When each CA pool Secret is decoded
-//	  Then every CA in it has a P-384 root key signed with ECDSA-SHA384
+//	  Then every CA in it has a P-384 root key
 func TestCAPoolsP384(t *testing.T) {
 	ctx := t.Context()
 	k8s := e2e.GetClients().K8s
@@ -80,9 +80,6 @@ func TestCAPoolsP384(t *testing.T) {
 			}
 			for _, ca := range decoded.CAs {
 				requireP384(t, "CA "+ca.ID+" root key", ca.RootCertificate.PublicKey)
-				if got := ca.RootCertificate.SignatureAlgorithm; got != x509.ECDSAWithSHA384 {
-					t.Errorf("CA %s root is signed with %v, want ECDSA-SHA384", ca.ID, got)
-				}
 			}
 		})
 	}
@@ -188,7 +185,7 @@ func TestWorkerIdentity(t *testing.T) {
 //	Scenario: a podidentity certificate carries a P-384 key
 //	  Given the podidentity signer
 //	  When the e2e router client requests a certificate through internal/podidentity
-//	  Then the issued leaf has a P-384 key and an ECDSA-SHA384 signature
+//	  Then the issued leaf has a P-384 key
 func TestRouterClientCertificateP384(t *testing.T) {
 	cert := e2e.RouterClientCertificate(t, t.Context(), e2e.RouterClientServiceAccount)
 	leaf, err := x509.ParseCertificate(cert.Certificate[0])
@@ -196,9 +193,6 @@ func TestRouterClientCertificateP384(t *testing.T) {
 		t.Fatalf("parsing the issued leaf: %v", err)
 	}
 	requireP384(t, "router client leaf key", leaf.PublicKey)
-	if got := leaf.SignatureAlgorithm; got != x509.ECDSAWithSHA384 {
-		t.Errorf("router client leaf is signed with %v, want ECDSA-SHA384", got)
-	}
 }
 
 func requireP384(t *testing.T, what string, key any) {

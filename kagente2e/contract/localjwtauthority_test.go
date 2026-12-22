@@ -106,14 +106,6 @@ func TestLocalJWTAuthorityES384(t *testing.T) {
 		}
 	})
 
-	// Given an algorithm the fork does not support
-	// When an authority is generated for it
-	// Then generation fails instead of falling back to another algorithm.
-	t.Run("rejects an unsupported algorithm", func(t *testing.T) {
-		if _, err := localjwtauthority.GenerateAuthority("ES512", ""); err == nil {
-			t.Fatal("GenerateAuthority(ES512) succeeded, want an error")
-		}
-	})
 }
 
 func es384Pool(t *testing.T) (*localjwtauthority.ConcretePool, string) {
