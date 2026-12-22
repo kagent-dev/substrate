@@ -71,20 +71,28 @@ branch as an implicit side effect.
    the destination's APIs while retaining intentional fork behavior. Inspect
    automatic merges where both sides changed the same component, including
    renamed or removed APIs and all fork callers.
-3. Check chart implications of manifest and CRD changes. The fork's chart uses
+3. Set `hack/fork/upstream-base` to the merged upstream SHA and run
+   `go run ./internal/forkmarkers/cmd/forkmarkers check`. Each finding names a
+   fork change that conflict resolution left outside `Kagent` markers or an
+   upstream change it lost, with the fix; the `fork-ownership` skill describes
+   the convention. Resolve every finding: keep fork lines inside their blocks
+   and take upstream's version of everything else. Do not change
+   `internal/forkmarkers` or `hack/fork/ownership.yaml` to make a sync pass,
+   except to drop `backports` entries the check reports as merged.
+4. Check chart implications of manifest and CRD changes. The fork's chart uses
    agentgateway, while preserved upstream manifests may use Envoy. Translate
    applicable behavior without replacing the chart's dataplane. The render
    check excludes preserved manifests, so passing it alone does not establish
    parity. Keep `charts/substrate-crds/templates` aligned with generated CRDs.
-4. Create exactly one sync merge commit on top of the recorded fork tip, using
+5. Create exactly one sync merge commit on top of the recorded fork tip, using
    `git commit -s` with the configured human identity. Fold conflict resolutions
    and integration fixes into that commit with `git commit --amend -s`. Keep
    unrelated changes separate. Preserve incoming upstream commits; do not squash
    their history or replay the existing fork commits.
-5. Verify `git rev-list --first-parent --count <fork-sha>..HEAD` returns `1` and
+6. Verify `git rev-list --first-parent --count <fork-sha>..HEAD` returns `1` and
    HEAD has exactly two parents: the recorded fork tip first and selected
-   upstream commit second. This counts the preparation branch, not the later
-   GitHub PR merge commit.
+   upstream commit second, which `hack/fork/upstream-base` names. This counts
+   the preparation branch, not the later GitHub PR merge commit.
 
 ## Establish a downstream release branch
 
@@ -139,8 +147,8 @@ including a fix that started on a release branch and is still missing on `main`.
 
 ## Validate the candidate
 
-For an upstream sync or initial release candidate, run `go test -race ./...`,
-`hack/verify-all.sh`, `hack/render-manifests.sh --check`, and
+For an upstream sync or initial release candidate, run `go test -race ./...`
+(which includes the fork marker check), `hack/verify-all.sh`, `hack/render-manifests.sh --check`, and
 `hack/verify/crd-chart.sh` where those fork checks exist. Investigate missing
 checks rather than silently treating their absence as success. Use Go's default
 cache. For a narrow backport, follow the destination's required checks and add
