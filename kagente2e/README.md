@@ -56,7 +56,7 @@ Each scenario is written in Given/When/Then form in its test's doc comment.
 | JWT pool signs ES384 and publishes a P-384 JWK | `internal/localjwtauthority/*.go` | `contract/TestLocalJWTAuthorityES384` |
 | SEC 1 and PKCS#8 EC keys load from a credential bundle | `internal/credbundle` | `contract/TestCredBundleECKeys` |
 | Pod identity requests use a P-384 key | `internal/podidentity/podidentity.go` | `contract/TestPodIdentityP384` |
-| Every podCertificate projection in `manifests/` requests `ECDSAP384` | `manifests/ate-install/**/*.yaml`, `manifests/egress-credential-injection/*.yaml` | `contract/TestManifestPodCertificatesP384` |
+| Every podCertificate projection in `manifests/` and the CSI hostpath driver requests `ECDSAP384` | `manifests/ate-install/**/*.yaml`, `manifests/egress-credential-injection/*.yaml`, `hack/third_party/csi-driver-host-path/deploy/csi-hostpath-testing.yaml` | `contract/TestManifestPodCertificatesP384` |
 | agentgateway refuses a repeated `ate-target-actor` header on every actor route | `manifests/ate-install/components/agentgateway{,-static-mtls}/configmap.yaml` | `contract/TestAgentgatewayRejectsDuplicateActorHeader` |
 | Egress agentgateway mints P-384 leaves | `manifests/ate-install/components/agentgateway/kustomization.yaml` | `contract/TestAgentgatewayEgressCurveP384` |
 | Postgres prefers `X25519MLKEM768` key exchange | `manifests/ate-install/postgres/postgres.yaml`, `manifests/ate-install/postgres-size10/postgres-config-patch.yaml` | `contract/TestPostgresPostQuantumKeyExchange` |
@@ -90,7 +90,9 @@ checks that `run-e2e.sh` passes the `--e2e` flags only to suites that call
 
 `install`, `insecure` and `faults` read ateapi's flags from its "Final flag values" log
 record. kubelet rotates a busy container's log, so a pod that no longer has
-that record is logged and left out, and the test is skipped if no pod has it.
+that record is logged and left out. If no pod has it, `install` skips, while
+`insecure` and `faults` fail, because their lanes exist only to check those
+flags.
 `forktest/TestStartupRecordLogged` fails if ateapi stops logging that record,
 so a rename can't turn the check into a permanent skip.
 
@@ -126,9 +128,8 @@ These Kagent blocks have no test here:
 - **kubectl-ate's single error print (`root.go`) and `-` for stdin
   (`validation.go`).** CI passes the install config on stdin with `-c -`,
   so stdin is used but no test checks it.
-- **Key types outside `manifests/`** (`demos/egress/test-egress.sh`,
-  `hack/third_party/csi-driver-host-path/deploy/csi-hostpath-testing.yaml`).
-  These are demo and development files that no install uses.
+- **The key type in `demos/egress/test-egress.sh`.** It is a demo script
+  that no install uses.
 - **The Envoy TLS maximum in `cmd/atenet/internal/router/xds.go`.** CI runs
   the agentgateway dataplane.
 - **The credential provider's Kagent blocks**

@@ -28,27 +28,36 @@ import (
 	"go.ate.dev/substrate/kagente2e/forktest"
 )
 
+// podCertificateDirs holds the YAML that installs apply: manifests/, and the
+// CSI hostpath driver that ate-setup's setupCSIHostpath builds and applies.
+var podCertificateDirs = []string{
+	"manifests",
+	"hack/third_party/csi-driver-host-path/deploy",
+}
+
 // podCertificateFiles hold the marked podCertificate projections. Each must
 // still have at least one, so a manifest that stops parsing as expected can't
 // pass by having nothing to check.
 var podCertificateFiles = []string{
-	"ate-install/ate-api-server.yaml",
-	"ate-install/ate-controller.yaml",
-	"ate-install/ate-idp-server.yaml",
-	"ate-install/atelet.yaml",
-	"ate-install/atenet-egress.yaml",
-	"ate-install/atenet-router.yaml",
-	"ate-install/components/fake-data-plane/fake-workersync.yaml",
-	"ate-install/components/fake-data-plane/kustomization.yaml",
-	"ate-install/postgres/postgres.yaml",
-	"egress-credential-injection/k8s-credential-provider.yaml",
+	"manifests/ate-install/ate-api-server.yaml",
+	"manifests/ate-install/ate-controller.yaml",
+	"manifests/ate-install/ate-idp-server.yaml",
+	"manifests/ate-install/atelet.yaml",
+	"manifests/ate-install/atenet-egress.yaml",
+	"manifests/ate-install/atenet-router.yaml",
+	"manifests/ate-install/components/fake-data-plane/fake-workersync.yaml",
+	"manifests/ate-install/components/fake-data-plane/kustomization.yaml",
+	"manifests/ate-install/postgres/postgres.yaml",
+	"manifests/egress-credential-injection/k8s-credential-provider.yaml",
+	"hack/third_party/csi-driver-host-path/deploy/csi-hostpath-testing.yaml",
 }
 
 // TestManifestPodCertificatesP384 covers the Kagent keyType blocks in the
-// podCertificate projections under manifests/.
+// podCertificate projections under manifests/ and in the CSI hostpath driver
+// that ate-setup applies.
 //
 //	Scenario: every pod certificate requests a P-384 key
-//	  Given the manifests under manifests/, including YAML held in strings
+//	  Given the YAML under podCertificateDirs, including YAML held in strings
 //	  When each podCertificate projection is read
 //	  Then it sets keyType ECDSAP384
 //	  And each file in podCertificateFiles has at least one projection
@@ -57,9 +66,22 @@ func TestManifestPodCertificatesP384(t *testing.T) {
 	if err != nil {
 		t.Fatalf("finding the repository root: %v", err)
 	}
-	manifestsDir := filepath.Join(root, "manifests")
 	found := map[string]int{}
-	err = filepath.WalkDir(manifestsDir, func(path string, d fs.DirEntry, err error) error {
+	for _, dir := range podCertificateDirs {
+		walkPodCertificates(t, root, dir, found)
+	}
+	for _, f := range podCertificateFiles {
+		if found[f] == 0 {
+			t.Errorf("%s: no podCertificate projection found", f)
+		}
+	}
+}
+
+// walkPodCertificates checks every podCertificate projection in the YAML
+// under root/dir and counts them in found by repository-relative path.
+func walkPodCertificates(t *testing.T, root, dir string, found map[string]int) {
+	t.Helper()
+	err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".yaml") {
 			return err
 		}
@@ -67,7 +89,7 @@ func TestManifestPodCertificatesP384(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(manifestsDir, path)
+		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}
@@ -88,12 +110,7 @@ func TestManifestPodCertificatesP384(t *testing.T) {
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("walking %s: %v", manifestsDir, err)
-	}
-	for _, f := range podCertificateFiles {
-		if found[f] == 0 {
-			t.Errorf("%s: no podCertificate projection found", f)
-		}
+		t.Fatalf("walking %s: %v", dir, err)
 	}
 }
 
