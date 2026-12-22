@@ -44,6 +44,7 @@ doc comment names the block.
 | `install/status` | no | which releases, workloads and Secrets `kubectl ate status` must list |
 | `install` | yes | `kubectl ate status`, `kubectl ate admin` defaults, ateapi's workflow deadline |
 | `insecure` | yes, its own install | the actor lifecycle with ateapi and atelet talking without TLS |
+| `faults` | yes, its own install | ateapi's workflow deadline ending a resume against a paused atelet |
 
 ## Scenarios
 
@@ -78,6 +79,7 @@ Each scenario is written in Given/When/Then form in its test's doc comment.
 | `kubectl ate admin` defaults to P-384 and ES384 | `cmd/kubectl-ate/internal/cmd/admin.go` | `install/TestAdminPoolDefaults` |
 | ateapi's actor workflow deadline defaults to 5m | `cmd/ateapi/main.go`, `server/server.go`, `controlapi/service.go` | `install/TestActorWorkflowDeadlineDefault` |
 | Resume, suspend and resume work without TLS | `cmd/ateapi/main.go`, `controlapi/dialer.go`, `cmd/atelet/main.go` | `insecure/TestInsecureAteletLifecycle` |
+| A resume against a hung atelet ends at the workflow deadline, and the actor resumes once atelet answers | `acquireActorLease` in `controlapi/workflow.go` | `faults/TestWorkflowDeadlineEndsHungResume` |
 
 `forktest/TestE2EModules` checks the harness rather than a block. CI finds
 the suites with `hack/fork/e2e-modules.sh`, and that script must fail, not
@@ -86,7 +88,7 @@ would pass without running any fork test. `forktest/TestRunE2EPackages`
 checks that `run-e2e.sh` passes the `--e2e` flags only to suites that call
 `forktest.Main`.
 
-`install` and `insecure` read ateapi's flags from its "Final flag values" log
+`install`, `insecure` and `faults` read ateapi's flags from its "Final flag values" log
 record. kubelet rotates a busy container's log, so a pod that no longer has
 that record is logged and left out, and the test is skipped if no pod has it.
 `forktest/TestStartupRecordLogged` fails if ateapi stops logging that record,
@@ -115,12 +117,12 @@ These Kagent blocks have no test here:
   little later. `workers` checks that the worker is freed within 30 seconds.
   It doesn't measure how much sooner the call frees it.
 - **`UpdateActorAndRelease` on revert, crash, and worker deletion**
-  (`workflow_revert.go`, `crash.go`, `workflow_worker_delete.go`). Those
+  (`workflow_revert.go`, `crash.go`, `workflow_worker_delete.go`). The block
+  makes the actor update and the worker release one transaction. Upstream
+  makes the same two writes separately, and a cluster test sees the same end
+  state either way, so a fault test here couldn't fail on a revert. Those
   paths share the release store call that `workers` exercises through suspend
   and delete. The upstream controlapi and storecontract tests cover them.
-- **The workflow deadline being enforced** (`acquireActorLease` in
-  `controlapi/workflow.go`). `install` checks the configured value. Causing a
-  workflow to time out in a cluster would need a hung atelet.
 - **kubectl-ate's single error print (`root.go`) and `-` for stdin
   (`validation.go`).** CI passes the install config on stdin with `-c -`,
   so stdin is used but no test checks it.
@@ -163,6 +165,15 @@ INSECURE=1 .github/scripts/helm-e2e/install.sh
 E2E_ATELET_INSECURE=1 hack/fork/run-e2e.sh kagente2e ./insecure -v
 ```
 
+`faults` also skips itself unless `E2E_FAULTS=1`. It pauses atelet with
+`docker exec` into the kind node, so it needs kind and an install with a
+short workflow deadline. `kagent-faults-e2e.yaml` runs it:
+
+```sh
+ACTOR_WORKFLOW_DEADLINE=10s .github/scripts/helm-e2e/install.sh
+E2E_FAULTS=1 hack/fork/run-e2e.sh kagente2e ./faults -v
+```
+
 ## CI
 
 CI finds fork test modules with `hack/fork/e2e-modules.sh` and runs each one:
@@ -176,3 +187,5 @@ CI finds fork test modules with `hack/fork/e2e-modules.sh` and runs each one:
   `credentials` relies on.
 - `kagent-insecure-e2e` runs the insecure lane, which currently fails (see
   the known defect above).
+- `kagent-faults-e2e` runs the faults lane on pull requests, on pushes to
+  `main`, nightly and on demand.

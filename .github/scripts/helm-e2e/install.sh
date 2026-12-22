@@ -24,14 +24,25 @@ cd "${ROOT}"
 go build -o bin/kubectl-ate ./cmd/kubectl-ate
 
 # INSECURE=1 makes ateapi dial atelet, and atelet serve, without TLS, for the
-# kagente2e/insecure lane.
+# kagente2e/insecure lane. ACTOR_WORKFLOW_DEADLINE sets ateapi's
+# --actor-workflow-deadline, for the kagente2e/faults lane. Helm replaces
+# lists, so every ateapi argument goes in one extraArgs list.
 atelet_insecure_arg=""
-ateapi_insecure_values=""
+ateapi_args=()
 if [[ "${INSECURE:-}" == "1" ]]; then
   atelet_insecure_arg="        - --grpc-insecure"
-  ateapi_insecure_values="      ateApi:
-        extraArgs:
-        - --atelet-insecure"
+  ateapi_args+=(--atelet-insecure)
+fi
+if [[ -n "${ACTOR_WORKFLOW_DEADLINE:-}" ]]; then
+  ateapi_args+=("--actor-workflow-deadline=${ACTOR_WORKFLOW_DEADLINE}")
+fi
+ateapi_values=""
+if (( ${#ateapi_args[@]} > 0 )); then
+  ateapi_values="      ateApi:
+        extraArgs:"
+  for arg in "${ateapi_args[@]}"; do
+    ateapi_values+=$'\n'"        - ${arg}"
+  done
 fi
 
 # Each fork test module's suites keep the chart values they need in a
@@ -81,7 +92,7 @@ ${fork_values}    values:
         # Networking tests assert the debug-level CONNECT tunnel log.
         agentgateway:
           logLevel: debug
-${ateapi_insecure_values}
+${ateapi_values}
 EOF
 
 bin/kubectl-ate status
