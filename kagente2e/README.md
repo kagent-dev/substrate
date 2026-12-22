@@ -67,6 +67,20 @@ Each scenario is written in Given/When/Then form in its test's doc comment.
 | ateapi's actor workflow deadline defaults to 5m | `cmd/ateapi/main.go`, `server/server.go`, `controlapi/service.go` | `install/TestActorWorkflowDeadlineDefault` |
 | Resume, suspend and resume work without TLS | `cmd/ateapi/main.go`, `controlapi/dialer.go`, `cmd/atelet/main.go` | `insecure/TestInsecureAteletLifecycle` |
 
+## Known defect: actors can't run with an insecure atelet
+
+`insecure/TestInsecureAteletLifecycle` fails. With `--grpc-insecure`, the
+Kagent block in `cmd/atelet/main.go` starts neither atelet's ateapi client
+nor the worker support broker, because there is no Pod identity to secure
+them with. A worker acquires its epoch and reports its sandbox class through
+that broker, and the scheduler only places actors on workers that have both
+(`scheduling.Registered`). So no worker becomes schedulable, and every resume
+fails with `ResourceExhausted: no worker has room for the actor`.
+
+Fixing it means deciding how a worker reaches ateapi without a Pod identity,
+which is a product change. Until then `kagent-insecure-e2e` runs only nightly
+and on demand.
+
 ## Gaps
 
 These Kagent blocks have no test here:
@@ -115,8 +129,7 @@ hack/fork/run-e2e.sh kagente2e ./workers -v -run TestWorkerRelease
 
 By default `hack/fork/run-e2e.sh` runs every package whose tests import
 `forktest`. `insecure` skips itself there. It needs its own install, which
-`kagent-insecure-e2e.yaml` runs every night and on PRs that touch the insecure
-code paths:
+`kagent-insecure-e2e.yaml` runs every night and on demand:
 
 ```sh
 INSECURE=1 .github/scripts/helm-e2e/install.sh
@@ -134,4 +147,5 @@ CI finds fork test modules with `hack/fork/e2e-modules.sh` and runs each one:
   after the upstream suites, writing one JUnit file per module. They run before
   the egress credential suite, which resets the provider policy that
   `credentials` relies on.
-- `kagent-insecure-e2e` runs the insecure lane.
+- `kagent-insecure-e2e` runs the insecure lane, which currently fails (see
+  the known defect above).

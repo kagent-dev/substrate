@@ -22,6 +22,9 @@ import (
 	"os"
 	"testing"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/internal/e2e"
 	"go.ate.dev/substrate/kagente2e/forktest"
@@ -60,6 +63,12 @@ func TestInsecureAteletLifecycle(t *testing.T) {
 			_, err = e2e.ResumeActorAwaitCapacity(t, ctx, clients, &ateapi.ResumeActorRequest{Actor: ref})
 		} else {
 			_, err = clients.SubstrateAPI.SuspendActor(ctx, &ateapi.SuspendActorRequest{Actor: ref})
+		}
+		if status.Code(err) == codes.ResourceExhausted {
+			t.Fatalf("step %d (%s): %v\n"+
+				"No worker became schedulable. A worker needs an epoch and its sandbox class, which it reports through "+
+				"atelet's worker support broker, and the Kagent --grpc-insecure block in cmd/atelet/main.go does not start "+
+				"that broker. See the known defect in kagente2e/README.md.", i+1, step, err)
 		}
 		if err != nil {
 			t.Fatalf("step %d (%s): %v", i+1, step, err)

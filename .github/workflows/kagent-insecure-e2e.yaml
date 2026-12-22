@@ -15,21 +15,14 @@
 # Installs Agent Substrate with ateapi dialing atelet over plaintext gRPC
 # (--atelet-insecure / --grpc-insecure) and runs kagente2e/insecure. The default
 # install always uses TLS, so this is the only coverage of the Kagent blocks that
-# disable it. Runs nightly, and on PRs that touch those blocks or this lane.
+# disable it. Runs nightly and on demand. It fails until workers can register
+# without TLS; see the known defect in kagente2e/README.md, and add a
+# pull_request trigger once it passes.
 name: kagent-insecure-e2e
 on:
   schedule:
   - cron: "17 6 * * *"
   workflow_dispatch:
-  pull_request:
-    paths:
-    - cmd/ateapi/main.go
-    - cmd/atelet/main.go
-    - cmd/ateapi/internal/controlapi/**
-    - kagente2e/**
-    - hack/fork/run-e2e.sh
-    - .github/scripts/helm-e2e/install.sh
-    - .github/workflows/kagent-insecure-e2e.yaml
 permissions:
   contents: read
 jobs:
