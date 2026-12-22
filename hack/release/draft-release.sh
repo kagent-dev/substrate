@@ -41,6 +41,9 @@ SEMVER_PRE='^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$'
 # Use the same destination as the image publisher.
 RELEASE_IMAGE_REPO="${KO_DOCKER_REPO:-ghcr.io/${REPO}}"
 # --- End Kagent ---
+# Where the upstream release workflow publishes the chart (CHART_REPO in
+# .github/workflows/release.yaml).
+RELEASE_CHART_REPO='oci://ghcr.io/agent-substrate/substrate/charts'
 
 usage() {
   echo "usage: $0 [--dry-run] <tag>" >&2
@@ -176,6 +179,16 @@ if [[ "${REPO}" == "${UPSTREAM_REPO}" || "${REPO}" == "kagent-dev/substrate" ]];
   notes+="Container images for this release are published as \`${RELEASE_IMAGE_REPO}/<image>:${tag}\`"
   notes+=" for \`linux/amd64\` and \`linux/arm64\`. The images a release publishes are listed in"
   notes+=" [Release images](https://github.com/${REPO}/blob/${tag}/docs/dev/releasing.md#release-images)."
+  # --- Start Kagent ---
+  # Only upstream publishes charts/substrate. The fork's charts are listed below.
+  if [[ "${REPO}" == "${UPSTREAM_REPO}" ]]; then
+  # --- End Kagent ---
+  notes+=$'\n\n## Chart\n\n'
+  notes+="The Helm chart is published as \`${RELEASE_CHART_REPO}/substrate\` with the preview version \`${tag#v}-preview\`."
+  notes+=" The [chart README](https://github.com/${REPO}/blob/${tag}/charts/substrate/README.md) gives the install steps."
+  # --- Start Kagent ---
+  fi
+  # --- End Kagent ---
   notes+=$'\n\n## Install\n\n'
   notes+="From a checkout of \`${tag}\`, with Go, install the release images into the current kubectl context."
   notes+=" On GKE, the default \`--sandbox-classes=gvisor,microvm\` downloads microVM guest assets from GitHub and uploads them with \`gcloud\` to \`gs://<bucket>-assets\` (created with atelet read access by \`tools/setup-gcp create bucket\` and \`create iam\` in https://github.com/ai-on-gke/substrate-gke)."

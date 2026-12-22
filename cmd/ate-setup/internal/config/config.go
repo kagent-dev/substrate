@@ -135,6 +135,10 @@ type Config struct {
 	// next to atenet-egress (ATE_EGRESS_GATEWAY_EXTRA_SPIFFE_IDS).
 	EgressGatewayExtraSPIFFEIDs []string
 
+	// IngressRouterExtraSPIFFEIDs hold ate-api-server's ingress_router role
+	// next to atenet-router (ATE_INGRESS_ROUTER_EXTRA_SPIFFE_IDS).
+	IngressRouterExtraSPIFFEIDs []string
+
 	// DefaultEgressGatewayAddress is ate-api-server's
 	// --default-egress-gateway-address.
 	DefaultEgressGatewayAddress string
@@ -474,22 +478,19 @@ func (c *Config) PostgresSchemaName() string {
 	return DefaultPostgresSchema
 }
 
-// WaitTimeout returns how long to wait for a workload whose historical timeout
-// was historical.
+// WaitTimeout returns RolloutTimeout when rolloutTimeout was set explicitly
+// (flag, environment, or config file), and defaultTimeout otherwise.
 //
-// The shell installer applied --rollout-timeout to the ate-system rollouts
-// only; the podcertificate-controller wait and the CSI driver waits were fixed
-// at 120s because they are the slow bootstrap paths — an image pull on a cold
-// cluster, in the CSI case a driver being torn down and reinstalled. Honoring
-// the flag everywhere would let its 60s default halve exactly those waits.
-//
-// So the flag now reaches every wait, but only when someone asked for it. Left
-// alone, each site keeps the timeout the scripts gave it.
-func (c *Config) WaitTimeout(historical time.Duration) time.Duration {
+// Slow bootstrap waits such as the podcertificate controller, bundled
+// PostgreSQL, and the CSI drivers default to a longer timeout than
+// DefaultRolloutTimeout (60s). Using WaitTimeout lets an explicit
+// --rollout-timeout override those waits without letting the 60s default
+// shorten them.
+func (c *Config) WaitTimeout(defaultTimeout time.Duration) time.Duration {
 	if c.rolloutTimeoutSet {
 		return c.RolloutTimeout
 	}
-	return historical
+	return defaultTimeout
 }
 
 // Manifest resolves a path under manifests/ate-install.
@@ -509,6 +510,10 @@ var kindUnsetVars = []string{
 	"GCE_REGION", "CLUSTER_LOCATION", "NETWORK", "SUBNETWORK",
 	"MEMORYSTORE_INSTANCE", "PROJECT_ID",
 }
+
+// ingressRouterExtraSPIFFEIDsEnv is the variable of
+// --ingress-router-extra-spiffe-ids.
+const ingressRouterExtraSPIFFEIDsEnv = "ATE_INGRESS_ROUTER_EXTRA_SPIFFE_IDS"
 
 // ScriptEnv returns the environment for the shell scripts ate-setup still
 // delegates to (the benchmark and micro-VM helpers).
@@ -597,6 +602,10 @@ func (c *Config) ScriptEnv() []string {
 	delete(merged, "ATE_EGRESS_GATEWAY_EXTRA_SPIFFE_IDS")
 	if len(c.EgressGatewayExtraSPIFFEIDs) > 0 {
 		merged["ATE_EGRESS_GATEWAY_EXTRA_SPIFFE_IDS"] = strings.Join(c.EgressGatewayExtraSPIFFEIDs, ",")
+	}
+	delete(merged, ingressRouterExtraSPIFFEIDsEnv)
+	if len(c.IngressRouterExtraSPIFFEIDs) > 0 {
+		merged[ingressRouterExtraSPIFFEIDsEnv] = strings.Join(c.IngressRouterExtraSPIFFEIDs, ",")
 	}
 	if c.AdditionalEgressExtprocService != "" {
 		merged["ATE_ADDITIONAL_EGRESS_EXTPROC_SERVICE"] = c.AdditionalEgressExtprocService

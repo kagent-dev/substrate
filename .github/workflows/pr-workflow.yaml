@@ -16,13 +16,8 @@ name: pr-workflow
 on:
   pull_request:
   merge_group:
-  push:
-    branches: [main, 'release-[0-9]+.[0-9]+']
-  schedule:
-    # Weekly run on the default branch keeps the micro-VM asset cache warm (GitHub
-    # evicts caches idle for 7 days). The push-to-main run populates the cache that
-    # PRs inherit; this refreshes it so PRs keep hitting it (no asset re-download).
-    - cron: '37 4 * * 1'
+  # Called by ci.yaml for post-merge and scheduled runs.
+  workflow_call:
 # Nothing here writes to the repository: the jobs check the tree out, build it,
 # and run it in a throwaway cluster.
 permissions:
@@ -132,6 +127,8 @@ jobs:
     # Root-gated tests (overlay mounts, whiteout mknod, trusted.* xattrs, ...)
     # skip for the unprivileged runner user above; rerun the packages that
     # contain them (any test importing internal/roottest) under sudo.
+    - name: benchmarking python tests
+      run: hack/test-benchmarking-python.sh
     - name: Verify goldens
       run: hack/verify-goldens.sh
     - name: root-gated tests
@@ -250,7 +247,7 @@ jobs:
     runs-on: ubuntu-latest
     # Cluster bring-up, image builds and one lane; generous, but far short of
     # the six-hour platform default a hung lane would otherwise consume.
-    timeout-minutes: 120
+    timeout-minutes: 60
     # --- Start Kagent ---
     # Kagent drops upstream's continue-on-error for agentgateway lanes:
     # agentgateway is the only dataplane here, so its lanes must pass.
@@ -467,22 +464,7 @@ jobs:
         if-no-files-found: error
     - name: Dump diagnostics on failure
       if: failure()
-      run: |
-        kubectl --context kind-kind get workerpool,pods -A -o wide || true
-        dump() {
-          echo "=== logs: $1/$2 ==="
-          kubectl --context kind-kind logs -n "$1" "$2" --all-containers --tail=300 2>/dev/null || true
-        }
-        for p in $(kubectl --context kind-kind get pods -n ate-system -o name 2>/dev/null); do
-          dump ate-system "$p"
-        done
-        # Every worker pod in any namespace: the demo pools plus the e2e suites'
-        # randomly-named per-test namespaces, which the suites keep on failure.
-        # The failing actor runs in one of these, so this is where its worker logs
-        # (and, for a micro-VM worker, the guest console tail) live.
-        kubectl --context kind-kind get pods -A -l ate.dev/worker-pool \
-          -o 'custom-columns=:.metadata.namespace,:.metadata.name' --no-headers 2>/dev/null \
-          | while read -r ns name; do dump "$ns" "$name"; done
+      run: .github/scripts/dump-diagnostics.sh
   # The required check, so the branch rules don't list each lane. Passes when
   # every blocking lane passed, or when changes found only docs and the lanes
   # skipped.
