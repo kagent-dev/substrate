@@ -407,13 +407,17 @@ type Interface interface {
 	// UpdateActorAndRelease applies mutate to the Actor as UpdateActor does
 	// and, in the same transaction, removes the assignment of the Actor
 	// precondition names, on whichever Worker holds it, if any. mutate should
+	// --- Start Kagent ---
 	// clear the Actor's worker assignment. It returns the updated Actor and
 	// released Worker after commit, or nil Worker if none was bound. Any error
 	// leaves both unchanged.
+	// --- End Kagent ---
 	//
 	// Both precondition guards are required. Returns ErrPreconditionRequired if
 	// either is unset.
+	// --- Start Kagent ---
 	UpdateActorAndRelease(ctx context.Context, actorRef resources.ActorRef, precondition Precondition, mutate func(toUpdate *ateapi.Actor) error) (*ateapi.Actor, *ateapi.Worker, error)
+	// --- End Kagent ---
 
 	// GetWorkerAssignment returns a Worker's assignment for actorUID, or
 	// ErrNotFound when the Worker is not hosting that Actor.

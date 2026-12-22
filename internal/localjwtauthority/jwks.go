@@ -44,8 +44,10 @@ type jwk struct {
 
 // JWKS returns the JWK set, as JSON, that publishes keys for signature
 // verification, sorted by key ID. Each key's algorithm must fit its type:
+// --- Start Kagent ---
 // ES256 for a P-256 EC key, ES384 for a P-384 EC key, or RS256, RS384, or
 // RS512 for an RSA key.
+// --- End Kagent ---
 func JWKS(keys []*VerificationKey) ([]byte, error) {
 	if len(keys) == 0 {
 		return nil, errors.New("no keys to publish")
@@ -84,15 +86,18 @@ func toJWK(key *VerificationKey) (jwk, error) {
 		j.N = base64.RawURLEncoding.EncodeToString(k.N.Bytes())
 		j.E = base64.RawURLEncoding.EncodeToString(big.NewInt(int64(k.E)).Bytes())
 	case *ecdsa.PublicKey:
+		// --- Start Kagent ---
 		var size int
 		switch k.Curve {
 		case elliptic.P256():
 			j.Curve, size = "P-256", 32
 		case elliptic.P384():
 			j.Curve, size = "P-384", 48
+			// --- End Kagent ---
 		default:
 			return jwk{}, errors.New("unsupported curve")
 		}
+		// --- Start Kagent ---
 		// Bytes returns 0x04 || x || y, with each coordinate padded to the
 		// curve's fixed coordinate size.
 		point, err := k.Bytes()
@@ -102,6 +107,7 @@ func toJWK(key *VerificationKey) (jwk, error) {
 		j.KeyType = "EC"
 		j.X = base64.RawURLEncoding.EncodeToString(point[1 : 1+size])
 		j.Y = base64.RawURLEncoding.EncodeToString(point[1+size:])
+		// --- End Kagent ---
 	}
 	return j, nil
 }
@@ -109,8 +115,10 @@ func toJWK(key *VerificationKey) (jwk, error) {
 func algorithmFits(algorithm string, pub crypto.PublicKey) bool {
 	switch k := pub.(type) {
 	case *ecdsa.PublicKey:
+		// --- Start Kagent ---
 		return (algorithm == "ES256" && k.Curve == elliptic.P256()) ||
 			(algorithm == "ES384" && k.Curve == elliptic.P384())
+		// --- End Kagent ---
 	case *rsa.PublicKey:
 		return slices.Contains([]string{"RS256", "RS384", "RS512"}, algorithm)
 	default:

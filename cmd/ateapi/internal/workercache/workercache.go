@@ -159,12 +159,14 @@ func (c *Cache) Forget(name string) {
 	delete(c.workers, name)
 }
 
+// --- Start Kagent ---
 // Observe applies a worker returned by a successful store write immediately,
 // without waiting for the corresponding watch event.
 func (c *Cache) Observe(worker *ateapi.Worker) {
 	c.applyEvent(store.WorkerEvent{Type: store.WorkerEventUpdated, Worker: worker})
 }
 
+// --- End Kagent ---
 func (c *Cache) sync(ctx context.Context) (*store.WorkerWatch, error) {
 	watch, err := c.store.WatchWorkers(ctx)
 	if err != nil {

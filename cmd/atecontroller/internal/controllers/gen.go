@@ -25,4 +25,6 @@ package controllers
 //+kubebuilder:rbac:groups=apps,resources=replicasets,verbs=get
 //+kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=get;list;watch,namespace=ate-system
 
+// --- Start Kagent ---
 //go:generate bash ../../../../hack/gen-rbac.sh
+// --- End Kagent ---

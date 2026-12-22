@@ -51,7 +51,9 @@ class TestEgressSpec(unittest.TestCase):
                 "@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext",
                 "sni": "nighthawk-server.nighthawk.svc",
                 "common_tls_context": {
+                    # --- Start Kagent ---
                     "tls_params": {"tls_maximum_protocol_version": "TLSv1_3"},
+                    # --- End Kagent ---
                     "alpn_protocols": ["http/1.1"],
                     "validation_context": {
                         "trusted_ca": {"filename": egress_spec.ACTOR_TRUST_BUNDLE},

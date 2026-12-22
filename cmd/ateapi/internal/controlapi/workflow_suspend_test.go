@@ -20,13 +20,17 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	// --- Start Kagent ---
 	"time"
+	// --- End Kagent ---
 
 	"github.com/google/go-cmp/cmp"
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/cmd/ateapi/internal/store"
 	"go.ate.dev/substrate/cmd/ateapi/internal/store/storetest"
+	// --- Start Kagent ---
 	"go.ate.dev/substrate/cmd/ateapi/internal/workercache"
+	// --- End Kagent ---
 	"go.ate.dev/substrate/internal/apierror"
 	"go.ate.dev/substrate/internal/ateattr"
 	"go.ate.dev/substrate/internal/installdefaults"
@@ -902,8 +906,10 @@ func (conflictingUpdateStore) UpdateActor(context.Context, resources.ActorRef, s
 	return nil, store.ErrVersionConflict
 }
 
+// --- Start Kagent ---
 func (conflictingUpdateStore) UpdateActorAndRelease(context.Context, resources.ActorRef, store.Precondition, func(*ateapi.Actor) error) (*ateapi.Actor, *ateapi.Worker, error) {
 	return nil, nil, store.ErrVersionConflict
+	// --- End Kagent ---
 }
 
 // TestSuspendActor_Finalized_KeepsCrashFromWorkerDelete verifies that a crash the
@@ -967,10 +973,12 @@ func TestSuspendActor_Finalized_ReleasesOnlyOwnWorker(t *testing.T) {
 			persistence := newTestPersistence(t)
 			seedSuspendTemplate(t, ctx, persistence, &ateapi.SnapshotConfig{StorageLocation: testStorageLocation})
 			w, _ := newWireCaptureWorkflow(t, persistence)
+			// --- Start Kagent ---
 			// Without a watch running, finalization must notify the scheduler itself.
 			w.workerCache = workercache.New(nil, time.Minute)
 			var observed *ateapi.Worker
 			w.workerCache.AddHandler(func(worker *ateapi.Worker) { observed = worker })
+			// --- End Kagent ---
 			actor := &ateapi.Actor{
 				Metadata:      &ateapi.ResourceMetadata{Atespace: "team-a", Name: "shared"},
 				ActorTemplate: suspendTestTemplateRef(),
@@ -1002,6 +1010,7 @@ func TestSuspendActor_Finalized_ReleasesOnlyOwnWorker(t *testing.T) {
 			stored := firstAssignment(t, persistence, wireTestAssignment().GetWorker().GetName())
 			if released := stored == nil; released != tt.wantReleased {
 				t.Errorf("worker released = %t, want %t (assignment: %v)", released, tt.wantReleased, stored)
+				// --- Start Kagent ---
 			}
 			if !tt.wantReleased {
 				if observed != nil {
@@ -1019,6 +1028,7 @@ func TestSuspendActor_Finalized_ReleasesOnlyOwnWorker(t *testing.T) {
 			}
 			if diff := cmp.Diff(released, observed, protocmp.Transform()); diff != "" {
 				t.Errorf("cached worker differs from released worker (-want +got):\n%s", diff)
+				// --- End Kagent ---
 			}
 		})
 	}

@@ -94,8 +94,10 @@ var (
 	podIdentityCACerts     = pflag.String("pod-identity-ca-certs", "", "The file that contains the pod-identity CA bundle, used both for verifying client certificates presented to the gRPC server and for verifying atelet serving certificates when dialing atelet. If empty, client-cert verification is disabled and atelet dials will fail.")
 	ateletClientCredBundle = pflag.String("atelet-client-cred-bundle", "", "Credential bundle presented as the client certificate when dialing atelet.")
 	ateletServiceAccount   = pflag.String("atelet-service-account", installdefaults.AteletServiceAccount, "ServiceAccount atelet runs as. It is the service-account segment of the SPIFFE ID expected on atelet's certificate, so it has to match what the deployment actually creates; a deployment that prefixes resource names needs it set.")
-	ateletInsecure         = pflag.Bool("atelet-insecure", false, "Dial atelet without transport security. Intended only for local clusters without Pod Certificates.")
-	ateletConnPoolSize     = pflag.Int("atelet-conn-pool-size", controlapi.DefaultAteletConnPoolSize, "Maximum number of pooled per-node atelet gRPC connections. Evicted connections drain until in-flight RPCs finish. Must be at least 1.")
+	// --- Start Kagent ---
+	ateletInsecure = pflag.Bool("atelet-insecure", false, "Dial atelet without transport security. Intended only for local clusters without Pod Certificates.")
+	// --- End Kagent ---
+	ateletConnPoolSize = pflag.Int("atelet-conn-pool-size", controlapi.DefaultAteletConnPoolSize, "Maximum number of pooled per-node atelet gRPC connections. Evicted connections drain until in-flight RPCs finish. Must be at least 1.")
 
 	drainDelay   = pflag.Duration("drain-delay", 13*time.Second, "How long to keep accepting new work after SIGTERM, before starting the gRPC drain.")
 	drainTimeout = pflag.Duration("drain-timeout", 15*time.Second, "Deadline for the graceful gRPC drain on shutdown. In-flight RPCs still running past it are forcefully cancelled.")
@@ -105,7 +107,9 @@ var (
 
 	templateResyncInterval    = pflag.Duration("template-resync-interval", 20*time.Second, fmt.Sprintf("Interval between actor template resyncs. Must be at least %s.", minResyncInterval))
 	templateReconcilerWorkers = pflag.Int("template-reconciler-workers", controlapi.DefaultTemplateReconcilerWorkers, "Number of concurrent workers on the elected leader reconciling actor templates. Must be at least 1.")
-	actorWorkflowDeadline     = pflag.Duration("actor-workflow-deadline", 5*time.Minute, "Maximum wall-clock duration of a single Resume/Suspend workflow; raise it for slow image registries.")
+	// --- Start Kagent ---
+	actorWorkflowDeadline = pflag.Duration("actor-workflow-deadline", 5*time.Minute, "Maximum wall-clock duration of a single Resume/Suspend workflow; raise it for slow image registries.")
+	// --- End Kagent ---
 
 	showVersion  = pflag.Bool("version", false, "Print version and exit.")
 	previewFlags = pflag.StringSlice("preview", nil, "Preview gates to enable.")
@@ -306,11 +310,13 @@ func main() {
 		serverboot.Fatal(ctx, "Object-store plugin is not serving", err)
 	}
 
+	// --- Start Kagent ---
 	ateletDialerOpts := []controlapi.DialerOption{controlapi.WithConnPoolSize(*ateletConnPoolSize)}
 	if *ateletInsecure {
 		ateletDialerOpts = append(ateletDialerOpts, controlapi.WithInsecureCredentials())
 	}
 
+	// --- End Kagent ---
 	actorIDCAPool, err := localca.NewRefreshingPool(*actorIDCAPoolFile)
 	if err != nil {
 		serverboot.Fatal(ctx, "while loading the Actor ID certificate authority pool", err)
@@ -324,13 +330,15 @@ func main() {
 	cacheCtx, stopCaches := context.WithCancel(ctx)
 	defer stopCaches()
 	srv, err := server.New(cacheCtx, shutdownCtx, server.Config{
-		Store:                       persistence,
-		KubeClient:                  clientset,
-		AteletNamespace:             ateletNamespace,
-		AteletSPIFFEID:              ateletSPIFFEID,
-		AteletClientCredBundle:      *ateletClientCredBundle,
-		PodIdentityCACerts:          *podIdentityCACerts,
-		AteletDialerOptions:         ateletDialerOpts,
+		Store:                  persistence,
+		KubeClient:             clientset,
+		AteletNamespace:        ateletNamespace,
+		AteletSPIFFEID:         ateletSPIFFEID,
+		AteletClientCredBundle: *ateletClientCredBundle,
+		PodIdentityCACerts:     *podIdentityCACerts,
+		// --- Start Kagent ---
+		AteletDialerOptions: ateletDialerOpts,
+		// --- End Kagent ---
 		ServerCreds:                 serverCreds,
 		Authn:                       authCfg,
 		Authorizer:                  authorizer,
@@ -340,12 +348,14 @@ func main() {
 		ActorJWTAuthorities:         actorIDJWTAuthorityPool,
 		ActorIDCAs:                  actorIDCAPool,
 		DefaultEgressGatewayAddress: *defaultEgressGatewayAddress,
-		ActorWorkflowDeadline:       *actorWorkflowDeadline,
-		TemplateResyncInterval:      *templateResyncInterval,
-		TemplateReconcilerWorkers:   *templateReconcilerWorkers,
-		IncludeErrorDebugInfo:       config.GetIncludeErrorDebugInfo(),
-		PreviewGates:                previewGates,
-		Meter:                       otel.Meter("ateapi"),
+		// --- Start Kagent ---
+		ActorWorkflowDeadline: *actorWorkflowDeadline,
+		// --- End Kagent ---
+		TemplateResyncInterval:    *templateResyncInterval,
+		TemplateReconcilerWorkers: *templateReconcilerWorkers,
+		IncludeErrorDebugInfo:     config.GetIncludeErrorDebugInfo(),
+		PreviewGates:              previewGates,
+		Meter:                     otel.Meter("ateapi"),
 	})
 	if err != nil {
 		serverboot.Fatal(ctx, "Failed to build the server", err)
@@ -466,11 +476,15 @@ func logFlagValues(ctx context.Context) {
 		slog.String("actor-id-ca-pool", *actorIDCAPoolFile),
 		slog.String("pod-identity-ca-certs", *podIdentityCACerts),
 		slog.String("atelet-client-cred-bundle", *ateletClientCredBundle),
+		// --- Start Kagent ---
 		slog.Bool("atelet-insecure", *ateletInsecure),
+		// --- End Kagent ---
 		slog.Int("atelet-conn-pool-size", *ateletConnPoolSize),
 		slog.Duration("drain-delay", *drainDelay),
 		slog.Duration("drain-timeout", *drainTimeout),
+		// --- Start Kagent ---
 		slog.Duration("actor-workflow-deadline", *actorWorkflowDeadline),
+		// --- End Kagent ---
 		slog.String("snapshot-location", *snapshotLocation),
 		slog.Any("preview", *previewFlags),
 	)

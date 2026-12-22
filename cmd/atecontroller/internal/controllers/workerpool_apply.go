@@ -241,7 +241,9 @@ func buildDeploymentApplyConfig(wp *atev1.WorkerPool, otel workerOTelSettings, p
 						corev1ac.VolumeProjection().
 							WithPodCertificate(corev1ac.PodCertificateProjection().
 								WithSignerName("podidentity.podcert.ate.dev/identity").
+								// --- Start Kagent ---
 								WithKeyType("ECDSAP384").
+								// --- End Kagent ---
 								WithCredentialBundlePath("credential-bundle.pem")),
 						corev1ac.VolumeProjection().
 							WithClusterTrustBundle(corev1ac.ClusterTrustBundleProjection().

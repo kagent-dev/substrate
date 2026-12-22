@@ -20,7 +20,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	// --- Start Kagent ---
 	"time"
+	// --- End Kagent ---
 
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/cmd/ateapi/internal/store"
@@ -510,7 +512,9 @@ func TestDeleteActor_CollectsInFlightSnapshotWithoutTemplate(t *testing.T) {
 	ctx := context.Background()
 	persistence := newTestPersistence(t)
 	objects := objectstoretest.New()
+	// --- Start Kagent ---
 	w := NewActorWorkflow(persistence, nil, nil, nil, "", nil, time.Minute, objectstoreplugintest.ControlClient(objects), testGates)
+	// --- End Kagent ---
 
 	actorRef := resources.ActorRef{Atespace: "team-a", Name: "actor-1"}
 	actor := storetest.MustCreateActor(t, ctx, persistence, &ateapi.Actor{
@@ -696,7 +700,9 @@ func TestDeleteActorWorkflow_RetryKeepsAdmission(t *testing.T) {
 	ctx := context.Background()
 	persistence := newTestPersistence(t)
 	objects := objectstoretest.New()
+	// --- Start Kagent ---
 	w := NewActorWorkflow(persistence, nil, nil, nil, "", nil, time.Minute, objectstoreplugintest.ControlClient(objects), testGates)
+	// --- End Kagent ---
 
 	actorRef := resources.ActorRef{Atespace: "team-a", Name: "actor-1"}
 	actor := storetest.MustCreateActor(t, ctx, persistence, &ateapi.Actor{

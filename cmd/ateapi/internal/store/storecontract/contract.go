@@ -2850,7 +2850,9 @@ func runWorkerAssignmentContractTests(t *testing.T, setup func(t *testing.T) sto
 		if err != nil {
 			t.Fatalf("GetActor(%s) failed: %v", ref, err)
 		}
+		// --- Start Kagent ---
 		if _, _, err := s.UpdateActorAndRelease(ctx, ref, store.PreconditionFrom(actor), nil); err != nil {
+			// --- End Kagent ---
 			t.Fatalf("UpdateActorAndRelease(%s) failed: %v", ref, err)
 		}
 	}
@@ -3225,7 +3227,9 @@ func runWorkerAssignmentContractTests(t *testing.T, setup func(t *testing.T) sto
 			{"guarding on only a version", store.Precondition{Version: actor.GetMetadata().GetVersion()}},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
+				// --- Start Kagent ---
 				_, _, err := s.UpdateActorAndRelease(ctx, ref, tt.precondition, func(*ateapi.Actor) error {
+					// --- End Kagent ---
 					t.Error("mutate ran for a blind write")
 					return nil
 				})
@@ -3364,7 +3368,9 @@ func runWorkerAssignmentContractTests(t *testing.T, setup func(t *testing.T) sto
 			t.Fatalf("GetActor failed: %v", err)
 		}
 
+		// --- Start Kagent ---
 		updated, released, err := s.UpdateActorAndRelease(ctx, ref, store.PreconditionFrom(actor), func(a *ateapi.Actor) error {
+			// --- End Kagent ---
 			a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 			return nil
 		})
@@ -3381,9 +3387,11 @@ func runWorkerAssignmentContractTests(t *testing.T, setup func(t *testing.T) sto
 		if got := worker.GetStatus().GetAllocated().GetActors(); got != 0 {
 			t.Errorf("worker counts %d actors after the release, want 0", got)
 		}
+		// --- Start Kagent ---
 		if diff := cmp.Diff(worker, released, protocmp.Transform()); diff != "" {
 			t.Errorf("returned worker differs from committed worker (-want +got):\n%s", diff)
 		}
+		// --- End Kagent ---
 		if _, err := s.GetWorkerAssignment(ctx, testWorkerName, assignment.GetActorUid()); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("GetWorkerAssignment after the release = %v, want ErrNotFound", err)
 		}
@@ -3407,6 +3415,7 @@ func runWorkerAssignmentContractTests(t *testing.T, setup func(t *testing.T) sto
 			t.Fatalf("UpdateActor failed: %v", err)
 		}
 
+		// --- Start Kagent ---
 		_, released, err := s.UpdateActorAndRelease(ctx, ref, store.PreconditionFrom(stale), nil)
 		if !errors.Is(err, store.ErrVersionConflict) {
 			t.Fatalf("UpdateActorAndRelease under a stale precondition = %v, want ErrVersionConflict", err)
@@ -3414,6 +3423,7 @@ func runWorkerAssignmentContractTests(t *testing.T, setup func(t *testing.T) sto
 		if released != nil {
 			t.Error("failed transaction returned a released worker")
 		}
+		// --- End Kagent ---
 		if _, err := s.GetWorkerAssignment(ctx, testWorkerName, assignment.GetActorUid()); err != nil {
 			t.Errorf("GetWorkerAssignment after the failed release = %v, want the assignment kept", err)
 		}
@@ -3442,16 +3452,20 @@ func runWorkerAssignmentContractTests(t *testing.T, setup func(t *testing.T) sto
 		if err != nil {
 			t.Fatalf("GetActor failed: %v", err)
 		}
+		// --- Start Kagent ---
 		updated, released, err := s.UpdateActorAndRelease(ctx, ref, store.PreconditionFrom(actor), nil)
+		// --- End Kagent ---
 		if err != nil {
 			t.Fatalf("UpdateActorAndRelease failed: %v", err)
 		}
 		if got, want := updated.GetMetadata().GetVersion(), actor.GetMetadata().GetVersion()+1; got != want {
 			t.Errorf("actor version = %d, want %d", got, want)
 		}
+		// --- Start Kagent ---
 		if released != nil {
 			t.Error("release with no assignment returned a worker")
 		}
+		// --- End Kagent ---
 		after, err := s.GetWorker(ctx, testWorkerName)
 		if err != nil {
 			t.Fatalf("GetWorker failed: %v", err)
@@ -3612,7 +3626,9 @@ func runWorkerAssignmentContractTests(t *testing.T, setup func(t *testing.T) sto
 			t.Fatalf("GetActor after the refused delete failed: %v", err)
 		}
 
+		// --- Start Kagent ---
 		if _, _, err := s.UpdateActorAndRelease(ctx, ref, store.PreconditionFrom(bound), func(toUpdate *ateapi.Actor) error {
+			// --- End Kagent ---
 			toUpdate.Status.WorkerAssignment = nil
 			return nil
 		}); err != nil {
