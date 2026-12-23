@@ -15,4 +15,4 @@
 # The agent-substrate/substrate commit this fork last merged.
 # Every upstream sync sets this to the merged upstream commit.
 # internal/forkmarkers checks fork changes against it.
-9a105d3234c1ae7e2e3367c6adcdd9034827f3bf
+16a64bfcacc70d0c151d3a4be810fe87632f34a5
