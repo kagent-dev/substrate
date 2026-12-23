@@ -97,7 +97,7 @@ func TestCheckFile(t *testing.T) {
 		},
 		{
 			name: "other owners' markers are content",
-			head: src("package a", "", "// --- Start Downstream ---", "// --- End Downstream ---", "func A() {", "\treturn", "}", ""),
+			head: src("package a", "", "// --- Start Other ---", "// --- End Other ---", "func A() {", "\treturn", "}", ""),
 			want: []Kind{KindUnmarkedAddition},
 		},
 		{
