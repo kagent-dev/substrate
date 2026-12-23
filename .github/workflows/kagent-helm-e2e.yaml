@@ -104,6 +104,7 @@ jobs:
         go run ./cmd/ate-setup --kind deploy demo "counter${DEMO_SUFFIX}"
         go run ./cmd/ate-setup --kind deploy demo "egress${DEMO_SUFFIX}"
     - name: Trust local E2E TLS origins
+      id: suites-ready
       run: hack/setup-e2e-egress-tls-kind.sh
     - name: Run E2E tests (${{ matrix.sandbox }})
       env:
@@ -112,7 +113,10 @@ jobs:
       run: hack/run-e2e-kind.sh -v -skip '^TestActorEgressCredentialInjection$' -args --no-color --preview="${ATE_PREVIEW}"
     # The egress credential suite reapplies the provider policy from the
     # manifests when it ends, which drops the grants the credentials suite checks.
+    # It runs once the setup succeeded, whatever the suite above did, so a
+    # failure there never hides this suite's result.
     - name: Run E2E tests (egress credential injection, ${{ matrix.sandbox }})
+      if: ${{ !cancelled() && steps.suites-ready.outcome == 'success' }}
       env:
         E2E_JUNIT_FILE: ${{ github.workspace }}/_artifacts/helm-egress-credentials-${{ matrix.sandbox }}.xml
       run: hack/run-e2e-kind.sh ./internal/e2e/suites/egresscredinject -v -args --no-color --preview="${ATE_PREVIEW}"
