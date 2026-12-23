@@ -136,6 +136,9 @@ func TestDraftReleaseArtifactNotes(t *testing.T) {
 			if strings.Contains(notes, "## Helm charts") != (tc.repo == "kagent-dev/substrate") || strings.Contains(notes, "- `substrate-atelet`") != (tc.repo == "kagent-dev/substrate") {
 				t.Fatalf("incorrect chart notes:\n%s", notes)
 			}
+			if strings.Contains(notes, "## Chart\n") != (tc.repo == "agent-substrate/substrate") {
+				t.Fatalf("upstream chart notes outside upstream:\n%s", notes)
+			}
 			if tc.artifacts {
 				repo := tc.registry
 				if repo == "" {

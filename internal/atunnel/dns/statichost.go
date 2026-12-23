@@ -16,6 +16,7 @@ package dns
 
 import (
 	"fmt"
+	"net/netip"
 	"strings"
 
 	"go.ate.dev/substrate/internal/atunnel/dns/protocol"
@@ -26,7 +27,7 @@ import (
 // the IPv4 dummy address (RFC 7600), which no host has. The actor's TCP to it
 // is redirected to atunnel like TCP to any other address outside the actor
 // subnet, and the egress gateway decides on the request's Host header.
-var staticHostAddress = [4]byte{192, 0, 0, 8}
+var staticHostAddress = netip.AddrFrom4([4]byte{192, 0, 0, 8})
 
 // staticHostTTL is the TTL in seconds of a static host's A record. The
 // address is fixed, so a cached answer is never wrong.

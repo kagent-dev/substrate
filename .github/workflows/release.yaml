@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Pushing a vX.Y.Z[-PRERELEASE] tag publishes the release images and then
+# Pushing a vX.Y.Z[-PRERELEASE] tag publishes the release images and the chart, and then
 # creates a DRAFT release with generated notes (.github/release.yml), with the
 # kubectl-ate binaries attached. A maintainer edits and publishes it; see
 # docs/dev/releasing.md.
@@ -118,6 +118,11 @@ jobs:
     # every platform.
     - name: Publish images
       run: go run ./cmd/ate-setup publish release-images
+    # --- Start Kagent ---
+    # Kagent drops upstream's Publish charts step, which pushes charts/substrate
+    # to oci://ghcr.io/agent-substrate/substrate/charts. The charts job below
+    # publishes the fork's kagent-charts instead.
+    # --- End Kagent ---
   # The same build and checks against a registry that exists only for the
   # duration of this job. Runs only when started manually with dry_run_images.
   images-dry-run:
@@ -162,6 +167,12 @@ jobs:
             mirrors = ["mirror.gcr.io"]
     - name: Publish images
       run: go run ./cmd/ate-setup publish release-images
+    - name: Publish charts
+      env:
+        CHART_REPO: oci://localhost:5000/charts
+        OVERWRITE: ${{ env.ATE_PUBLISH_OVERWRITE }}
+        HELM_FLAGS: --plain-http
+      run: .github/scripts/release/publish-charts.sh
   # --- Start Kagent ---
   charts:
     needs: images

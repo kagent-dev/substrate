@@ -19,7 +19,7 @@ Releases should always be made from a release branch, named `release-X.Y`. Befor
 ```mermaid
 flowchart TD
     merge["PR merged to release-X.Y"]
-    ci["pr-workflow + upgrade-e2e"]
+    ci["CI + upgrade-e2e"]
     cut["cut-release.sh"]
     images["release.yaml: images"]
     charts["release.yaml: charts"]
@@ -41,7 +41,7 @@ flowchart TD
    hack/release/cut-release.sh v1.1.0-rc.1 release-1.1             # vet, confirm, and push tag
    ```
 
-   The script checks that the version is `vX.Y.Z` or `vX.Y.Z-rc.N`, matches `release-X.Y`, is not an ancestor of `main`, and follows existing tag ordering without duplicating a tag or release. It refuses to reuse a tagged commit for a new release candidate or a newer patch, while allowing a final `vX.Y.Z` to tag the same commit as its `vX.Y.Z-rc.N`. It also requires completed, passing `pr-workflow` (`run-tests`, `verify`, `e2e-test`) and `upgrade-e2e` (`Plan upgrade lanes` and every `Upgrade e2e (<lane>, <sandbox>)` job that ran) check suites on the branch head. After confirmation, it fetches the branch head, checks it has not moved, creates an annotated tag, and pushes it using your `git` credentials.
+   The script checks that the version is `vX.Y.Z` or `vX.Y.Z-rc.N`, matches `release-X.Y`, is not an ancestor of `main`, and follows existing tag ordering without duplicating a tag or release. It refuses to reuse a tagged commit for a new release candidate or a newer patch, while allowing a final `vX.Y.Z` to tag the same commit as its `vX.Y.Z-rc.N`. It also requires completed, passing `CI` (`ci / run-tests`, `ci / verify`, `ci / e2e-test`, or the unprefixed names from `pr-workflow` on earlier release branches) and `upgrade-e2e` (`Plan upgrade lanes` and every `Upgrade e2e (<lane>, <sandbox>)` job that ran) check suites on the branch head. After confirmation, it fetches the branch head, checks it has not moved, creates an annotated tag, and pushes it using your `git` credentials.
 
    Both tag pushes and manual runs of the [`release`](../../.github/workflows/release.yaml) workflow check out that tag:
    1. The `images` job runs `ate-setup publish release-images`, which builds every release image for `linux/amd64` and `linux/arm64`, pushes it to `ghcr.io/<owner>/<repository>/<image>:<tag>`, and then checks that every tag names the image just pushed, for both platforms. The ko images and `envoy-dataplane`, built from its Dockerfile with `docker buildx`, all cross-compile for arm64 without emulation.
@@ -102,7 +102,7 @@ release workflow does not rebuild that dependency or change the chart's image pi
 
 A rerun builds nothing if every image already exists for the tag on both platforms. An incomplete set, left by a failed run, is rebuilt in full. To rebuild and replace a complete set, run the workflow manually with `overwrite` checked. Replacing images changes their digests, so once the tag has a published (non-draft) release the `images` job publishes nothing and fails, with or without `overwrite`.
 
-To test the image build without publishing anything, for example in a fork, run the workflow manually with `dry_run_images` checked. The images are pushed to a registry that exists only inside the job and are checked there. No draft is created.
+To test the image build without publishing anything, for example in a fork, run the workflow manually with `dry_run_images` checked. The images and the chart are pushed to a registry that exists only inside the job, and the images are checked there. No draft is created.
 
 GitHub creates a new package as private. After the first release that adds an image, an owner of the publishing organization must make the package public in its package settings, otherwise `ate-setup --image-repo` cannot read it without credentials.
 
@@ -117,6 +117,22 @@ For a fork, also pass `--source-url https://github.com/<owner>/<repository>`.
 It defaults to the upstream URL for local builds.
 
 The images are built from the work tree, so it must hold the tag and nothing else. The build needs Go, `ko` (which `ate-setup` runs from `hack/tools/ko`), and `docker buildx` for `envoy-dataplane`. A multi-platform push needs a builder that supports it, such as one made with `docker buildx create --driver docker-container --use`; the default `docker` driver supports it only with the containerd image store.
+
+## Release chart
+
+This section describes `agent-substrate/substrate`. The fork does not publish `charts/substrate`; see [Fork Helm charts](#fork-helm-charts).
+
+After the images, the `images` job publishes `charts/substrate` as `oci://ghcr.io/agent-substrate/substrate/charts/substrate`. The chart has the chart version `X.Y.Z-preview` and the appVersion `vX.Y.Z`, so its image tags default to the images of the release. A release candidate `vX.Y.Z-rc.N` gives `X.Y.Z-rc.N-preview`. The `-preview` suffix marks the chart as not stable, and it is dropped when the chart is. The chart in `charts/` keeps version 0.1.0; [`publish-charts.sh`](../../.github/scripts/release/publish-charts.sh) sets the versions when it packages it. `examples/substrate-dev` is not published.
+
+A rerun skips a chart version that the registry already holds. With `overwrite` checked, it replaces it. Once the tag has a published release, the job publishes no chart, as for the images. A dry run pushes the chart to the registry inside the job.
+
+As with the images, an owner of the `agent-substrate` organization must make the chart package public after the first release that publishes it, otherwise `helm install` cannot pull it without credentials.
+
+To publish the chart by hand, check out the tag in a clean clone, log in to the registry with `helm registry login`, and run:
+
+```sh
+VERSION=v0.3.0 CHART_REPO=oci://<registry>/<path> .github/scripts/release/publish-charts.sh
+```
 
 ## Release binaries
 

@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/metric"
+
+	"go.ate.dev/substrate/internal/atunnel/fakeip"
 )
 
 const (
@@ -116,8 +118,8 @@ func NewRelayForUpstreams(upstreams []string) (*Relay, error) {
 
 // serveOn serves DNS on netC's sockets, which the caller has already bound,
 // and dials upstreams with netC's dialer.
-func (r *Relay) serveOn(ctx context.Context, netC *netConn, policy PolicySource) (*Server, error) {
+func (r *Relay) serveOn(ctx context.Context, netC *netConn, policy PolicySource, fakeIPs *fakeip.Map) (*Server, error) {
 	// --- Start Kagent ---
-	return newServer(ctx, &serverConfig{upstreams: r.upstreams, policy: policy, metrics: r.metrics, staticHosts: r.staticHosts}, netC)
+	return newServer(ctx, &serverConfig{upstreams: r.upstreams, policy: policy, metrics: r.metrics, fakeIPs: fakeIPs, staticHosts: r.staticHosts}, netC)
 	// --- End Kagent ---
 }

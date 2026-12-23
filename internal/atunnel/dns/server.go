@@ -22,6 +22,8 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+
+	"go.ate.dev/substrate/internal/atunnel/fakeip"
 )
 
 type serverConfig struct {
@@ -31,6 +33,9 @@ type serverConfig struct {
 	policy PolicySource
 	// metrics counts the policy decisions. Nil records nothing.
 	metrics *metrics
+	// fakeIPs holds fake addresses for names matched by a tcp rule. Nil
+	// answers every query with real addresses.
+	fakeIPs *fakeip.Map
 	// --- Start Kagent ---
 	// staticHosts are the names the relay answers itself.
 	staticHosts staticHosts
@@ -86,7 +91,8 @@ func newServer(
 	pool := newUDPConnPool(netC.listenPacket)
 	s.pendingRequests = newPendingRequests(s.limiter, pool)
 	// The check fetches with serveCtx, so that Stop cancels one in progress.
-	s.dns = newDNSHandler(s.pendingRequests, s.limiter, egressPolicyCheck(serveCtx, config.policy), config.metrics)
+	allow, useFake := egressPolicyCheck(serveCtx, config.policy)
+	s.dns = newDNSHandler(s.pendingRequests, s.limiter, allow, useFake, config.metrics, config.fakeIPs)
 	// --- Start Kagent ---
 	s.dns.staticHosts = config.staticHosts
 	// --- End Kagent ---
