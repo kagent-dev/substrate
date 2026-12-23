@@ -65,7 +65,7 @@ they don't count toward this requirement.
 - **Choose the tier.** Put a block in an importable package (`internal/`,
   `pkg/`) under a `kagente2e/contract` test, which needs no cluster. Put a
   block in a `main` package, in flag or startup wiring, or in manifests and
-  charts under a `kagente2e` E2E suite that runs in `kagent-helm-e2e`.
+  charts under a `kagente2e` E2E suite that runs in `helm-e2e`.
 - **Name the block.** Write the scenario as Given / When / Then in the test's
   doc comment and say which file's Kagent block it covers. A failure after a
   sync should point at the block to re-apply.
@@ -92,7 +92,7 @@ they don't count toward this requirement.
 
 During a sync, run `go -C kagente2e test -count=1 ./...` after the merge
 and before committing. `-count=1` matters: Go's test cache does not track the
-manifests and source files outside the module that the tests read. `kagent-helm-e2e` runs the E2E suites on the sync PR. A failure in
+manifests and source files outside the module that the tests read. `helm-e2e` runs the E2E suites on the sync PR. A failure in
 either means a block survived the merge but stopped working: fix the block,
 not the test. The exception is a test that pinned an upstream detail; make it
 assert only the fork's change instead.
