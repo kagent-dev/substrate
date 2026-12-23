@@ -174,4 +174,7 @@ CI finds fork test modules with `hack/fork/e2e-modules.sh` and runs each one:
   the egress credential suite, which resets the provider policy that
   `credentials` relies on.
 - `kagent-faults-e2e` runs the faults lane on pull requests, on pushes to
-  `main`, nightly and on demand.
+  `main` and release branches, nightly and on demand.
+- `kagent-release-nightly` runs the faults lane on each release branch every
+  night. GitHub runs `schedule` triggers only on the default
+  branch, so the lanes' own schedules never test a release branch.
