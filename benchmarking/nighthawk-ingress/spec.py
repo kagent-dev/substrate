@@ -90,7 +90,9 @@ def build_spec_dict(
         "tls_context": {
             "sni": ROUTER_SNI,
             "common_tls_context": {
+                # --- Start Kagent ---
                 "tls_params": {"tls_maximum_protocol_version": "TLSv1_3"},
+                # --- End Kagent ---
                 "tls_certificates": [
                     {
                         "certificate_chain": {"filename": CRED_BUNDLE},

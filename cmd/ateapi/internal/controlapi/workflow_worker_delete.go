@@ -237,7 +237,9 @@ func (w *WorkerWorkflow) crashBoundActor(ctx context.Context, worker *ateapi.Wor
 	// delete may already have collected its volumes and snapshots. Its
 	// assigned node stays, for the delete to reclaim the actor's state there.
 	if actor.GetStatus().GetState() == ateapi.ActorState_ACTOR_STATE_DELETING {
+		// --- Start Kagent ---
 		_, _, err := w.store.UpdateActorAndRelease(ctx, actorRef, store.PreconditionFrom(actor), func(toUpdate *ateapi.Actor) error {
+			// --- End Kagent ---
 			toUpdate.Status.WorkerAssignment = nil
 			return nil
 		})
@@ -261,7 +263,9 @@ func (w *WorkerWorkflow) crashBoundActor(ctx context.Context, worker *ateapi.Wor
 	slog.LogAttrs(ctx, slog.LevelInfo, logMsg,
 		append(ateattr.ActorLogAttrs(resources.ActorAttributionFromActor(actor)),
 			slog.String("worker", name))...)
+	// --- Start Kagent ---
 	_, _, err := w.store.UpdateActorAndRelease(ctx, actorRef, store.PreconditionFrom(actor), func(toUpdate *ateapi.Actor) error {
+		// --- End Kagent ---
 		toUpdate.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 		toUpdate.Status.Crash = newActorCrash(opName, crashMsg)
 		toUpdate.Status.WorkerAssignment = nil

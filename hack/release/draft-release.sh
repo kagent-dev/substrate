@@ -37,8 +37,10 @@ UPSTREAM_REPO='agent-substrate/substrate'
 REPO="${GITHUB_REPOSITORY:-${UPSTREAM_REPO}}"
 SEMVER='^v[0-9]+\.[0-9]+\.[0-9]+$'
 SEMVER_PRE='^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$'
+# --- Start Kagent ---
 # Use the same destination as the image publisher.
 RELEASE_IMAGE_REPO="${KO_DOCKER_REPO:-ghcr.io/${REPO}}"
+# --- End Kagent ---
 
 usage() {
   echo "usage: $0 [--dry-run] <tag>" >&2
@@ -165,9 +167,11 @@ if [[ -n "${previous}" ]]; then
   fi
 fi
 
+# --- Start Kagent ---
 # These repositories publish images and binaries in the release workflow.
 # docs/dev/releasing.md lists what they cover.
 if [[ "${REPO}" == "${UPSTREAM_REPO}" || "${REPO}" == "kagent-dev/substrate" ]]; then
+# --- End Kagent ---
   notes+=$'\n\n## Images\n\n'
   notes+="Container images for this release are published as \`${RELEASE_IMAGE_REPO}/<image>:${tag}\`"
   notes+=" for \`linux/amd64\` and \`linux/arm64\`. The images a release publishes are listed in"
@@ -195,12 +199,14 @@ if [[ "${REPO}" == "${UPSTREAM_REPO}" || "${REPO}" == "kagent-dev/substrate" ]];
   notes+=$'shasum -a 256 -c kubectl-ate-linux-amd64.sha256\n'
   notes+=$'install -m 0755 kubectl-ate-linux-amd64 ~/.local/bin/kubectl-ate\n'
   notes+='```'
+# --- Start Kagent ---
 fi
 
 if [[ "${REPO}" == "kagent-dev/substrate" ]]; then
   notes+=$'\n\n## Helm charts\n\n'
   notes+="Charts are published at \`oci://${RELEASE_IMAGE_REPO}/helm\` with version \`${tag#v}\`:"
   notes+=$'\n\n- `substrate-crds`\n- `substrate`\n- `substrate-podcert`\n- `substrate-atelet`'
+# --- End Kagent ---
 fi
 
 # GitHub only lists first-time contributors; list everyone, as v0.1.0 did.

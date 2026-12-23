@@ -850,9 +850,11 @@ func (x *XdsServer) buildUpstreamTransportSocket() *corev3.TransportSocket {
 	}
 
 	commonTls := &tlsv3.CommonTlsContext{
+		// --- Start Kagent ---
 		TlsParams: &tlsv3.TlsParameters{
 			TlsMaximumProtocolVersion: tlsv3.TlsParameters_TLSv1_3,
 		},
+		// --- End Kagent ---
 		TlsCertificateSdsSecretConfigs: []*tlsv3.SdsSecretConfig{
 			{
 				Name:      UpstreamCertSecretName,

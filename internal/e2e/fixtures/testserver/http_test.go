@@ -27,8 +27,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	// --- Start Kagent ---
 	"os"
 	"path/filepath"
+	// --- End Kagent ---
 	"reflect"
 	"strings"
 	"testing"
@@ -38,7 +40,9 @@ import (
 )
 
 func TestHTTPHandlerDefaultsToEmptyHealthz(t *testing.T) {
+	// --- Start Kagent ---
 	server := startOriginServer(t, newHTTPHandler("", ""), "", "")
+	// --- End Kagent ---
 
 	client := &http.Client{Timeout: 2 * time.Second}
 	response, err := client.Get(server.httpURL + "/healthz")
@@ -60,7 +64,9 @@ func TestHTTPHandlerDefaultsToEmptyHealthz(t *testing.T) {
 }
 
 func TestHTTPHandlerEchoesRequestHeaders(t *testing.T) {
+	// --- Start Kagent ---
 	server := startOriginServer(t, newHTTPHandler("", ""), "", "")
+	// --- End Kagent ---
 
 	// Long enough to catch a truncated value, the size of a JWT.
 	token := strings.Repeat("eyJhbGciOiJFUzI1NiJ9.", 64)
@@ -107,7 +113,9 @@ func TestHTTPHandlerEchoesRequestHeaders(t *testing.T) {
 
 func TestHTTPSTestResponseUsesHTTP11AndVerifiedIdentity(t *testing.T) {
 	cert := writeOriginCertificate(t)
+	// --- Start Kagent ---
 	server := startOriginServer(t, newHTTPHandler("fixture response", ""), cert.certFile, cert.keyFile)
+	// --- End Kagent ---
 
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(cert.caPEM) {
@@ -148,7 +156,9 @@ func TestHTTPSTestResponseUsesHTTP11AndVerifiedIdentity(t *testing.T) {
 }
 
 func TestHTTPHandlerFetch(t *testing.T) {
+	// --- Start Kagent ---
 	server := startOriginServer(t, newHTTPHandler("", ""), "", "")
+	// --- End Kagent ---
 	client := &http.Client{Timeout: 2 * time.Second}
 
 	t.Run("waits for full POST body before responding 200", func(t *testing.T) {
@@ -252,7 +262,9 @@ func TestHTTPHandlerExchangesTokens(t *testing.T) {
 		{"unavailable error route", "/token/unavailable", nil, http.StatusServiceUnavailable, `"error":"temporarily_unavailable"`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			// --- Start Kagent ---
 			server := startOriginServer(t, newHTTPHandler("", ""), "", "")
+			// --- End Kagent ---
 			form := url.Values{
 				"grant_type":           {grantTypeTokenExchange},
 				"subject_token":        {jwt("actor/ns/a", "sts.example")},
@@ -282,7 +294,9 @@ func TestHTTPHandlerExchangesTokens(t *testing.T) {
 
 func TestHTTPServesCleartextBesideTLS(t *testing.T) {
 	cert := writeOriginCertificate(t)
+	// --- Start Kagent ---
 	server := startOriginServer(t, newHTTPHandler("both schemes", ""), cert.certFile, cert.keyFile)
+	// --- End Kagent ---
 
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(cert.caPEM) {
@@ -309,7 +323,9 @@ func TestHTTPServesCleartextBesideTLS(t *testing.T) {
 }
 
 func TestHTTPWithoutCertificateServesOnlyCleartext(t *testing.T) {
+	// --- Start Kagent ---
 	server := startOriginServer(t, newHTTPHandler("", ""), "", "")
+	// --- End Kagent ---
 	if server.httpsURL != "" {
 		t.Errorf("origin without a certificate serves HTTPS at %s, want cleartext only", server.httpsURL)
 	}
@@ -337,7 +353,9 @@ func getDial(t *testing.T, originURL, query string) (int, dialResult) {
 }
 
 func TestHTTPDialReachesListener(t *testing.T) {
+	// --- Start Kagent ---
 	server := startOriginServer(t, newHTTPHandler("", ""), "", "")
+	// --- End Kagent ---
 	target := listenLoopback(t)
 	t.Cleanup(func() { target.Close() })
 
@@ -355,7 +373,9 @@ func TestHTTPDialReachesListener(t *testing.T) {
 }
 
 func TestHTTPDialReportsUnreachableAddress(t *testing.T) {
+	// --- Start Kagent ---
 	server := startOriginServer(t, newHTTPHandler("", ""), "", "")
+	// --- End Kagent ---
 	// A port that was just listening and is now closed refuses the connection.
 	closed := listenLoopback(t)
 	address := closed.Addr().String()
@@ -371,7 +391,9 @@ func TestHTTPDialReportsUnreachableAddress(t *testing.T) {
 }
 
 func TestHTTPDialRejectsMalformedRequest(t *testing.T) {
+	// --- Start Kagent ---
 	server := startOriginServer(t, newHTTPHandler("", ""), "", "")
+	// --- End Kagent ---
 	for name, query := range map[string]string{
 		"missing address":  "",
 		"address w/o port": "address=127.0.0.1",
@@ -387,6 +409,7 @@ func TestHTTPDialRejectsMalformedRequest(t *testing.T) {
 	}
 }
 
+// --- Start Kagent ---
 func TestCredentialHandler(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "token")
 	if err := os.WriteFile(path, []byte("expected-token"), 0600); err != nil {
@@ -415,6 +438,7 @@ func TestCredentialHandler(t *testing.T) {
 	}
 }
 
+// --- End Kagent ---
 // sendConnect opens a connection to originURL's host, sends it a CONNECT for
 // target, and returns the status it answered with.
 func sendConnect(t *testing.T, originURL, target string) int {
@@ -443,7 +467,9 @@ func sendConnect(t *testing.T, originURL, target string) int {
 }
 
 func TestHTTPAcceptConnectAnswersCONNECT(t *testing.T) {
+	// --- Start Kagent ---
 	server := startOriginServer(t, acceptingConnect(newHTTPHandler("", "")), "", "")
+	// --- End Kagent ---
 	if status := sendConnect(t, server.httpURL, "example.com:443"); status != http.StatusOK {
 		t.Errorf("CONNECT status = %d, want %d", status, http.StatusOK)
 	}
@@ -460,7 +486,9 @@ func TestHTTPAcceptConnectAnswersCONNECT(t *testing.T) {
 }
 
 func TestHTTPRefusesCONNECTByDefault(t *testing.T) {
+	// --- Start Kagent ---
 	server := startOriginServer(t, newHTTPHandler("", ""), "", "")
+	// --- End Kagent ---
 	if status := sendConnect(t, server.httpURL, "example.com:443"); status/100 == 2 {
 		t.Errorf("CONNECT status = %d, want the origin not to open a tunnel", status)
 	}
@@ -489,7 +517,9 @@ func TestHTTPHandlerReportsClientCertificate(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer x")
 			req.TLS = tc.tls
 			rec := httptest.NewRecorder()
+			// --- Start Kagent ---
 			newHTTPHandler("", "").ServeHTTP(rec, req)
+			// --- End Kagent ---
 			var got clientCertificate
 			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 				t.Fatalf("decoding /clientcert: %v (body %q)", err, rec.Body)

@@ -368,8 +368,10 @@ func (f failingUpdateActorStore) UpdateActor(context.Context, resources.ActorRef
 	return nil, f.err
 }
 
+// --- Start Kagent ---
 func (f failingUpdateActorStore) UpdateActorAndRelease(context.Context, resources.ActorRef, store.Precondition, func(*ateapi.Actor) error) (*ateapi.Actor, *ateapi.Worker, error) {
 	return nil, nil, f.err
+	// --- End Kagent ---
 }
 
 func TestDeleteWorkerWorkflow_DrainedWorkerIsStillAdmitted(t *testing.T) {

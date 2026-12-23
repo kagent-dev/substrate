@@ -589,10 +589,12 @@ func openSnapshotObjectStore(t *testing.T, ctx context.Context, clients *e2e.Cli
 			t.Fatalf("port-forwarding to %s/%s:9000: %v", sysNS, rustfsSvc, err)
 		}
 		t.Cleanup(stop)
+		// --- Start Kagent ---
 		accessKey, secretKey := rustfsCredentials(t, ctx, clients, sysNS, rustfsSvc)
 		return objectstore.NewS3(s3.New(s3.Options{
-			Region:       "us-east-1",
-			Credentials:  credentials.NewStaticCredentialsProvider(accessKey, secretKey, ""),
+			Region:      "us-east-1",
+			Credentials: credentials.NewStaticCredentialsProvider(accessKey, secretKey, ""),
+			// --- End Kagent ---
 			BaseEndpoint: aws.String(fmt.Sprintf("http://127.0.0.1:%d", localPort)),
 			UsePathStyle: true,
 		}))
@@ -606,6 +608,7 @@ func openSnapshotObjectStore(t *testing.T, ctx context.Context, clients *e2e.Cli
 	}
 	t.Cleanup(func() { _ = gcsClient.Close() })
 	return objectstore.NewGCS(gcsClient)
+	// --- Start Kagent ---
 }
 
 // rustfsCredentials reads the keys rustfs runs with, since installs may
@@ -630,6 +633,7 @@ func rustfsCredentials(t *testing.T, ctx context.Context, clients *e2e.Clients, 
 		t.Fatalf("%s/%s sets no RUSTFS_ACCESS_KEY and RUSTFS_SECRET_KEY values", ns, name)
 	}
 	return accessKey, secretKey
+	// --- End Kagent ---
 }
 
 // requireReusedWorker fails unless the actor landed on priorWorker. The fixture

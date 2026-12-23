@@ -58,13 +58,17 @@ func TestParsePKCS8PrivateKeyBlock(t *testing.T) {
 	}
 }
 
+// --- Start Kagent ---
 func TestParseRSAPrivateKeyBlock(t *testing.T) {
+	// --- End Kagent ---
 	certDER := generateCertificate(t, 1)
 	bundle := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER}), pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(generateRSAKey(t))})...)
 
 	bundlePath := writeBundle(t, bundle)
+	// --- Start Kagent ---
 	if _, err := Parse(bundlePath); err != nil {
 		t.Fatalf("Parse() error = %v", err)
+		// --- End Kagent ---
 	}
 }
 

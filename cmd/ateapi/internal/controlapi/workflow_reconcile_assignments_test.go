@@ -297,7 +297,9 @@ func TestReconcileAssignments_KeepsActorReboundSinceList(t *testing.T) {
 	rebinding := &hookedStore{Interface: persistence, beforeLease: func() {
 		bound := mustGetActor(t, ctx, persistence)
 		previous := bound.GetStatus().GetWorkerAssignment()
+		// --- Start Kagent ---
 		released, _, err := persistence.UpdateActorAndRelease(ctx, apiActorRef, store.PreconditionFrom(bound), func(a *ateapi.Actor) error {
+			// --- End Kagent ---
 			a.Status.WorkerAssignment = nil
 			return nil
 		})

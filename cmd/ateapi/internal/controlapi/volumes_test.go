@@ -20,7 +20,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	// --- Start Kagent ---
 	"time"
+	// --- End Kagent ---
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -1221,7 +1223,9 @@ func TestLegacyStorageClassTemplateLifecycle(t *testing.T) {
 
 	mockPlugin := volume.NewMockVolumePlugin()
 	plugins := map[string]volume.VolumePluginControlPlane{"mock-driver": mockPlugin}
+	// --- Start Kagent ---
 	svc, _ := NewRPCService(st, nil, nil, nil, "", time.Minute, plugins, nil, "", nil, nil, "", gates)
+	// --- End Kagent ---
 
 	// 1. Without preview opt-in, CreateActor must fail with the ExternalVolumes
 	// preview-gate error before checking external_volume_class.
