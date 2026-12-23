@@ -45,7 +45,6 @@ type Relay struct {
 	listenPacket func(network, address string) (net.PacketConn, error)
 
 	metrics *metrics
-
 	// --- Start Kagent ---
 	// staticHosts are the names the relay answers itself; see SetStaticHosts.
 	staticHosts staticHosts
