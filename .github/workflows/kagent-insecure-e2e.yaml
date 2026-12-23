@@ -54,7 +54,7 @@ jobs:
         restore-keys: e2e-go-${{ runner.os }}-
     - name: Setup Helm
       uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
-    # install.sh enables micro-VMs, as helm-e2e does for both lanes.
+    # install.sh enables micro-VMs, as kagent-helm-e2e does for both lanes.
     - name: Cache micro-VM assets
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
@@ -84,7 +84,7 @@ jobs:
               --platform linux/amd64 "./cmd/${component}"
         done
     - name: Install Agent Substrate with kubectl ate (insecure atelet)
-      run: .github/scripts/helm-e2e/install.sh
+      run: .github/scripts/kagent-helm-e2e/install.sh
     - name: Run Kagent insecure E2E tests
       env:
         E2E_JUNIT_FILE: ${{ github.workspace }}/_artifacts/kagent-insecure.xml

@@ -156,8 +156,8 @@ The contract tests run anywhere:
 go -C kagente2e test -count=1 ./...
 ```
 
-The E2E suites need a kind cluster set up as the `helm-e2e` workflow sets it
-up. That means `.github/scripts/helm-e2e/install.sh`, which applies every fork
+The E2E suites need a kind cluster set up as the `kagent-helm-e2e` workflow sets it
+up. That means `.github/scripts/kagent-helm-e2e/install.sh`, which applies every fork
 suite's `values.yaml`, and the agentgateway dataplane:
 
 ```sh
@@ -171,7 +171,7 @@ By default `hack/fork/run-e2e.sh` runs every package whose tests call
 `kagent-insecure-e2e.yaml` runs every night and on demand:
 
 ```sh
-INSECURE=1 .github/scripts/helm-e2e/install.sh
+INSECURE=1 .github/scripts/kagent-helm-e2e/install.sh
 E2E_ATELET_INSECURE=1 hack/fork/run-e2e.sh kagente2e ./insecure -v
 ```
 
@@ -180,7 +180,7 @@ E2E_ATELET_INSECURE=1 hack/fork/run-e2e.sh kagente2e ./insecure -v
 short workflow deadline. `kagent-faults-e2e.yaml` runs it:
 
 ```sh
-ACTOR_WORKFLOW_DEADLINE=10s .github/scripts/helm-e2e/install.sh
+ACTOR_WORKFLOW_DEADLINE=10s .github/scripts/kagent-helm-e2e/install.sh
 E2E_FAULTS=1 hack/fork/run-e2e.sh kagente2e ./faults -v
 ```
 
@@ -188,11 +188,11 @@ E2E_FAULTS=1 hack/fork/run-e2e.sh kagente2e ./faults -v
 
 CI finds fork test modules with `hack/fork/e2e-modules.sh` and runs each one:
 
-- `helm-e2e` / `fork-contract` checks that each module's `go.mod` is tidy,
+- `kagent-helm-e2e` / `fork-contract` checks that each module's `go.mod` is tidy,
   then runs vet and `go test -count=1 ./...`. The tests read files outside
   the module, which Go's test cache doesn't track. Without `--e2e`, the
   cluster suites do nothing.
-- `helm-e2e` / `e2e-test (gvisor|microvm)` runs each module's cluster suites
+- `kagent-helm-e2e` / `e2e-test (gvisor|microvm)` runs each module's cluster suites
   after the upstream suites, writing one JUnit file per module. They run before
   the egress credential suite, which resets the provider policy that
   `credentials` relies on.
