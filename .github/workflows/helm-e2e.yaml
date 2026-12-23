@@ -20,6 +20,33 @@ on:
 permissions:
   contents: read
 jobs:
+  # The fork test modules' tests that need no cluster (see
+  # hack/fork/e2e-modules.sh). Their e2e suites skip without --e2e.
+  fork-contract:
+    name: fork-contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - name: Checkout
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+    - name: Setup Go
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      with:
+        go-version-file: go.mod
+    - name: Tidy, vet and test each fork test module
+      run: |
+        modules="$(hack/fork/e2e-modules.sh)"
+        # shellcheck disable=SC2086 # one argument per module
+        hack/fork/check-module-versions.sh ${modules}
+        for module in ${modules}; do
+          echo "::group::${module}"
+          go -C "${module}" mod tidy -diff
+          go -C "${module}" vet ./...
+          # The tests read files outside the module, which Go's test cache
+          # doesn't track.
+          go -C "${module}" test -race -count=1 ./...
+          echo "::endgroup::"
+        done
   e2e-test:
     name: e2e-test (${{ matrix.sandbox }})
     runs-on: ubuntu-latest
@@ -32,7 +59,6 @@ jobs:
     env:
       VERSION: helm-e2e
       E2E_ATENET_DATAPLANE: agentgateway
-      E2E_CREDENTIAL_PROVIDER: "1"
       # Retain external-volume coverage after the preview gate is introduced.
       ATE_PREVIEW: ALL
       ARTIFACTS: ${{ github.workspace }}/_artifacts
@@ -110,6 +136,19 @@ jobs:
         E2E_PARALLELISM: 8
         E2E_JUNIT_FILE: ${{ github.workspace }}/_artifacts/helm-${{ matrix.sandbox }}.xml
       run: hack/run-e2e-kind.sh -v -skip '^TestActorEgressCredentialInjection$' -args --no-color --preview="${ATE_PREVIEW}"
+    # Each fork test module's suites (hack/fork/e2e-modules.sh), with one
+    # JUnit file per module. They run before the egress credential suite,
+    # which reapplies the provider policy from the manifests when it ends and
+    # drops the grants the fork suites' values.yaml files add.
+    - name: Run fork E2E tests (${{ matrix.sandbox }})
+      run: |
+        modules="$(hack/fork/e2e-modules.sh)"
+        rc=0
+        for module in ${modules}; do
+          E2E_JUNIT_FILE="${ARTIFACTS}/helm-${module}-${{ matrix.sandbox }}.xml" \
+            hack/fork/run-e2e.sh "${module}" -v -args --no-color --preview="${ATE_PREVIEW}" || rc=1
+        done
+        exit "${rc}"
     # The egress credential suite reapplies the provider policy from the
     # manifests when it ends, which drops the grants the credentials suite checks.
     - name: Run E2E tests (egress credential injection, ${{ matrix.sandbox }})
