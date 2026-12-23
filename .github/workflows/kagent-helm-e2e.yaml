@@ -36,6 +36,8 @@ jobs:
     - name: Tidy, vet and test each fork test module
       run: |
         modules="$(hack/fork/e2e-modules.sh)"
+        # shellcheck disable=SC2086 # one argument per module
+        hack/fork/check-module-versions.sh ${modules}
         for module in ${modules}; do
           echo "::group::${module}"
           go -C "${module}" mod tidy -diff
