@@ -120,6 +120,7 @@ func (h *helmClient) install(ctx context.Context, r release, ch *chart.Chart, va
 	in.Namespace = r.namespace
 	in.CreateNamespace = true
 	in.WaitStrategy = kube.StatusWatcherStrategy
+	in.WaitForJobs = true
 	in.Timeout = timeout
 	return asV1(in.RunWithContext(ctx, ch, vals))
 }
@@ -132,6 +133,7 @@ func (h *helmClient) upgrade(ctx context.Context, r release, ch *chart.Chart, va
 		return nil, err
 	}
 	up.WaitStrategy = kube.StatusWatcherStrategy
+	up.WaitForJobs = true
 	up.Timeout = timeout
 	return asV1(up.RunWithContext(ctx, r.name, ch, vals))
 }
