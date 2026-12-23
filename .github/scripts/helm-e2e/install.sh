@@ -23,16 +23,10 @@ cd "${ROOT}"
 
 go build -o bin/kubectl-ate ./cmd/kubectl-ate
 
-# INSECURE=1 makes ateapi dial atelet, and atelet serve, without TLS, for the
-# kagente2e/insecure lane. ACTOR_WORKFLOW_DEADLINE sets ateapi's
-# --actor-workflow-deadline, for the kagente2e/faults lane. Helm replaces
-# lists, so every ateapi argument goes in one extraArgs list.
-atelet_insecure_arg=""
+# ACTOR_WORKFLOW_DEADLINE sets ateapi's --actor-workflow-deadline, for the
+# kagente2e/faults lane. Helm replaces lists, so every ateapi argument goes in
+# one extraArgs list.
 ateapi_args=()
-if [[ "${INSECURE:-}" == "1" ]]; then
-  atelet_insecure_arg="        - --grpc-insecure"
-  ateapi_args+=(--atelet-insecure)
-fi
 if [[ -n "${ACTOR_WORKFLOW_DEADLINE:-}" ]]; then
   ateapi_args+=("--actor-workflow-deadline=${ACTOR_WORKFLOW_DEADLINE}")
 fi
@@ -80,7 +74,6 @@ releases:
         - --localhost-registry-replacement=kind-registry:5000
         - --snapshot-upload-delay=2s
         - --snapshot-detach-delay=30s
-${atelet_insecure_arg}
   substrate:
     valuesFiles:
     - internal/e2e/suites/parking/values.yaml
