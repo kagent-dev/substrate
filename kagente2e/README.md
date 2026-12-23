@@ -43,7 +43,6 @@ doc comment names the block.
 | `credentials` | yes | the Kubernetes credential provider's namespace and label authorization |
 | `install/status` | no | which releases, workloads and Secrets `kubectl ate status` must list |
 | `install` | yes | `kubectl ate status`, `kubectl ate admin` defaults, ateapi's workflow deadline |
-| `insecure` | yes, its own install | the actor lifecycle with ateapi and atelet talking without TLS |
 | `faults` | yes, its own install | ateapi's workflow deadline ending a resume against a paused atelet |
 
 ## Scenarios
@@ -81,7 +80,6 @@ Each scenario is written in Given/When/Then form in its test's doc comment.
 | `kubectl ate status` lists every expected release, workload and Secret, all healthy | `pkg/kagent/install` | `install/TestKubectlAteStatus`, `install/status/TestProblems` |
 | `kubectl ate admin` defaults to P-384 and ES384 | `cmd/kubectl-ate/internal/cmd/admin.go` | `install/TestAdminPoolDefaults` |
 | ateapi's `--actor-workflow-deadline` flag defaults to 5m | the flag in `cmd/ateapi/main.go` | `install/TestActorWorkflowDeadlineDefault` |
-| Resume, suspend and resume work without TLS | Not proven: fails on the fork today, see Known defect: `cmd/ateapi/main.go`, `controlapi/dialer.go`, `cmd/atelet/main.go` | `insecure/TestInsecureAteletLifecycle` |
 | A resume against a hung atelet ends at the workflow deadline, and the actor resumes once atelet answers | `acquireActorLease` in `controlapi/workflow.go`, and the deadline's path from `cmd/ateapi/main.go` through `server/server.go` and `controlapi/service.go` | `faults/TestWorkflowDeadlineEndsHungResume` |
 
 `forktest/TestE2EModules` checks the harness rather than a block. CI finds
@@ -91,28 +89,13 @@ would pass without running any fork test. `forktest/TestRunE2EPackages`
 checks that `run-e2e.sh` passes the `--e2e` flags only to suites that call
 `forktest.Main`.
 
-`install`, `insecure` and `faults` read ateapi's flags from its "Final flag values" log
+`install` and `faults` read ateapi's flags from its "Final flag values" log
 record. kubelet rotates a busy container's log, so a pod that no longer has
 that record is logged and left out. If no pod has it, `install` skips, while
-`insecure` and `faults` fail, because their lanes exist only to check those
-flags.
+`faults` fails, because its lane exists only to check those flags.
 `forktest/TestStartupRecordLogged` fails if ateapi's `main` stops calling
 the function that logs that record, or the message is renamed, so neither
 can turn the check into a permanent skip.
-
-## Known defect: actors can't run with an insecure atelet
-
-`insecure/TestInsecureAteletLifecycle` fails. With `--grpc-insecure`, the
-Kagent block in `cmd/atelet/main.go` starts neither atelet's ateapi client
-nor the worker support broker, because there is no Pod identity to secure
-them with. A worker acquires its epoch and reports its sandbox class through
-that broker, and the scheduler only places actors on workers that have both
-(`scheduling.Registered`). So no worker becomes schedulable, and every resume
-fails with `ResourceExhausted: no worker has room for the actor`.
-
-Fixing it means deciding how a worker reaches ateapi without a Pod identity,
-which is a product change. Until then `kagent-insecure-e2e` runs only nightly
-and on demand.
 
 ## Gaps
 
@@ -167,15 +150,9 @@ hack/fork/run-e2e.sh kagente2e ./workers -v -run TestWorkerRelease
 
 By default `hack/fork/run-e2e.sh` runs every package whose tests call
 `forktest.Main`, which defines the `--e2e` flags. Tests that only use other
-`forktest` helpers, such as `contract`, are left out. `insecure` skips itself there. It needs its own install, which
-`kagent-insecure-e2e.yaml` runs every night and on demand:
+`forktest` helpers, such as `contract`, are left out.
 
-```sh
-INSECURE=1 .github/scripts/helm-e2e/install.sh
-E2E_ATELET_INSECURE=1 hack/fork/run-e2e.sh kagente2e ./insecure -v
-```
-
-`faults` also skips itself unless `E2E_FAULTS=1`. It pauses atelet with
+`faults` skips itself unless `E2E_FAULTS=1`. It pauses atelet with
 `docker exec` into the kind node, so it needs kind and an install with a
 short workflow deadline. `kagent-faults-e2e.yaml` runs it:
 
@@ -196,7 +173,5 @@ CI finds fork test modules with `hack/fork/e2e-modules.sh` and runs each one:
   after the upstream suites, writing one JUnit file per module. They run before
   the egress credential suite, which resets the provider policy that
   `credentials` relies on.
-- `kagent-insecure-e2e` runs the insecure lane, which currently fails (see
-  the known defect above).
 - `kagent-faults-e2e` runs the faults lane on pull requests, on pushes to
   `main`, nightly and on demand.
