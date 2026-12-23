@@ -1,0 +1,70 @@
+# Copyright 2026 The Agent Substrate Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Runs the nightly Kagent lanes on each release branch. GitHub runs schedule
+# triggers only on the default branch, so the lanes' own schedules test only
+# main. This dispatches each lane's workflow with the release branch as the
+# ref, so the run uses that branch's workflow file, scripts and code. A branch
+# that does not have a lane's workflow file is skipped.
+name: kagent-release-nightly
+on:
+  schedule:
+  - cron: "37 7 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dispatch:
+    if: github.repository == 'kagent-dev/substrate'
+    name: dispatch release lanes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # gh workflow run needs actions: write. A workflow_dispatch event is the
+      # one event GITHUB_TOKEN can raise that starts a new workflow run.
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      LANES: kagent-faults-e2e.yaml
+    steps:
+    - name: Dispatch each lane on each release branch
+      run: |
+        branches="$(gh api --paginate "repos/${GH_REPO}/branches" --jq '.[].name' | grep -E '^release-[0-9]+\.[0-9]+$' || true)"
+        if [[ -z "${branches}" ]]; then
+          echo "::notice::no release branches"
+          exit 0
+        fi
+        failed=0
+        for branch in ${branches}; do
+          for lane in ${LANES}; do
+            if ! out="$(gh api --silent "repos/${GH_REPO}/contents/.github/workflows/${lane}?ref=${branch}" 2>&1)"; then
+              if [[ "${out}" == *"HTTP 404"* ]]; then
+                echo "::notice::${branch} has no ${lane}; skipped"
+              else
+                echo "::error::could not read ${lane} on ${branch}: ${out}"
+                failed=1
+              fi
+              continue
+            fi
+            if gh workflow run "${lane}" --ref "${branch}"; then
+              echo "dispatched ${lane} on ${branch}"
+            else
+              echo "::error::could not dispatch ${lane} on ${branch}"
+              failed=1
+            fi
+          done
+        done
+        exit "${failed}"
