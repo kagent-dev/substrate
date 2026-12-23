@@ -80,7 +80,9 @@ reason:
   here-document whose language reads them as comments, such as a
   `postgresql.conf` value.
 - `backports`: upstream commits applied before a sync. Each entry fails once
-  `hack/fork/upstream-base` contains its commit, prompting its removal.
+  `hack/fork/upstream-base` contains its commit, prompting its removal. On a
+  release branch, name the commit from the upstream release branch, because a
+  cherry-pick has a new SHA.
 
 The check also fails on a block with nothing inside it, so every deletion
 explains itself. In Go files it compares lines with the spacing between tokens
