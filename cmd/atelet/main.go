@@ -109,9 +109,6 @@ var (
 	ateapiAddress         = pflag.String("ateapi-address", "k8s:///api.ate-system.svc:443", "ateapi gRPC target used by the credential broker.")
 	ateapiCAFile          = pflag.String("ateapi-ca-file", "/run/servicedns.podcert.ate.dev/trust-bundle.pem", "CA bundle used to verify ateapi.")
 	ateapiServerName      = pflag.String("ateapi-server-name", "api.ate-system.svc", "DNS name expected on the ateapi certificate.")
-	// --- Start Kagent ---
-	grpcInsecure = pflag.Bool("grpc-insecure", false, "Serve gRPC without transport security. Intended only for local clusters without Pod Certificates.")
-	// --- End Kagent ---
 
 	// The kubelet already knows how to authenticate to its node's cloud
 	// registry, via an exec plugin the node ships. Pointing atelet at the same
@@ -395,32 +392,24 @@ func main() {
 		serverboot.Fatal(ctx, "Object-store plugin is not serving", err)
 	}
 
-	// --- Start Kagent ---
-	var ateapiConn *grpc.ClientConn
-	var workerService ateapi.WorkerServiceClient
-	var reporter snapshottracker.Reporter
-	if !*grpcInsecure {
-		dialOpts, err := ateapiauth.DialOptions(ateapiauth.ClientConfig{
-			CAFile:           *ateapiCAFile,
-			ServerName:       *ateapiServerName,
-			ClientCredBundle: *grpcServerCredBundle,
-		})
-		if err != nil {
-			serverboot.Fatal(ctx, "Failed to build ateapi client credentials", err)
-		}
-		dialOpts = append(dialOpts, grpc.WithResolvers(k8sresolver.NewBuilder(k8sClient)))
-		// atelet acts for the system, not a user, so it always opts in to the
-		// preview features the server enables.
-		dialOpts = append(dialOpts, preview.DialOptionsWithOptIn()...)
-		ateapiConn, err = grpc.NewClient(*ateapiAddress, dialOpts...)
-		if err != nil {
-			serverboot.Fatal(ctx, "Failed to create ateapi client", err)
-		}
-		defer ateapiConn.Close()
-		workerService = ateapi.NewWorkerServiceClient(ateapiConn)
-		reporter = &trackerReporter{workers: workerService}
+	dialOpts, err := ateapiauth.DialOptions(ateapiauth.ClientConfig{
+		CAFile:           *ateapiCAFile,
+		ServerName:       *ateapiServerName,
+		ClientCredBundle: *grpcServerCredBundle,
+	})
+	if err != nil {
+		serverboot.Fatal(ctx, "Failed to build ateapi client credentials", err)
 	}
-	// --- End Kagent ---
+	dialOpts = append(dialOpts, grpc.WithResolvers(k8sresolver.NewBuilder(k8sClient)))
+	// atelet acts for the system, not a user, so it always opts in to the
+	// preview features the server enables.
+	dialOpts = append(dialOpts, preview.DialOptionsWithOptIn()...)
+	ateapiConn, err := grpc.NewClient(*ateapiAddress, dialOpts...)
+	if err != nil {
+		serverboot.Fatal(ctx, "Failed to create ateapi client", err)
+	}
+	defer ateapiConn.Close()
+	workerService := ateapi.NewWorkerServiceClient(ateapiConn)
 
 	if err := snapshottracker.MigrateSnapshotStateFiles(); err != nil {
 		serverboot.Fatal(ctx, "Failed to migrate the actors' snapshot state files", err)
@@ -439,9 +428,7 @@ func main() {
 		snapshottracker.WithUploadWorkers(*snapshotUploadWorkers),
 		snapshottracker.WithDetachWorkers(*snapshotDetachWorkers),
 		snapshottracker.WithInstruments(trackerInstruments),
-		// --- Start Kagent ---
-		snapshottracker.WithReporter(reporter),
-		// --- End Kagent ---
+		snapshottracker.WithReporter(&trackerReporter{workers: workerService}),
 		snapshottracker.WithReportWorkers(*snapshotReportWorkers),
 		snapshottracker.WithReportGiveUpAfter(*snapshotReportGiveUpAfter))
 	// The runtimes this node's workers advertise, read by Run and Restore.
@@ -474,68 +461,26 @@ func main() {
 	snapshots.Start()
 	go systemInfoVolumes.run(ctx)
 
-	// --- Start Kagent ---
-	serverOpts := ateletServerOptions(insecure.NewCredentials())
-	nodeName := os.Getenv("NODE_NAME")
-	if *grpcInsecure {
-		slog.WarnContext(ctx, "Serving atelet gRPC without transport security")
-	} else {
-		herderCaller, err := spiffeid.FromString(*herderAllowedSPIFFEID)
-		if err != nil {
-			serverboot.Fatal(ctx, "Invalid --herder-allowed-spiffe-id", err)
-		}
-		// Any pod can get a podidentity certificate, so also check the caller.
-		tlsCfg, err := ateletServerTLSConfig(*grpcServerCredBundle, *clientCACerts, verifyClientSPIFFEID(herderCaller))
-		if err != nil {
-			serverboot.Fatal(ctx, "Failed to build server TLS config", err)
-		}
-		ateletCert, err := credbundle.Parse(*grpcServerCredBundle)
-		if err != nil {
-			serverboot.Fatal(ctx, "Failed to load atelet Pod identity", err)
-		}
-		ateletIdentity, err := substratex509.PodIdentityFromCertificate(ateletCert.Leaf)
-		if err != nil {
-			serverboot.Fatal(ctx, "Failed to load atelet Pod identity", err)
-		}
-		if ateletIdentity == nil {
-			serverboot.Fatal(ctx, "Failed to load atelet Pod identity", fmt.Errorf("credential bundle has no Pod identity"))
-		}
-
-		nodeName = ateletIdentity.NodeName
-		serverOpts = ateletServerOptions(credentials.NewTLS(tlsCfg))
-
-		workerFacingTLS, err := ateletServerTLSConfig(*grpcServerCredBundle, *clientCACerts, verifyClientOnSameNode(ateletIdentity))
-		if err != nil {
-			serverboot.Fatal(ctx, "Failed to build credential broker TLS config", err)
-		}
-		if err := os.Remove(nodepath.WorkerSupportSocket); err != nil && !errors.Is(err, os.ErrNotExist) {
-			serverboot.Fatal(ctx, "Failed to remove stale credential broker socket", err)
-		}
-		workerFacingLis, err := net.Listen("unix", nodepath.WorkerSupportSocket)
-		if err != nil {
-			serverboot.Fatal(ctx, "Failed to listen for credential broker", err)
-		}
-		defer workerFacingLis.Close()
-		if err := os.Chmod(nodepath.WorkerSupportSocket, 0o600); err != nil {
-			serverboot.Fatal(ctx, "Failed to restrict credential broker socket", err)
-		}
-
-		workerFacingSrv := grpc.NewServer(grpc.Creds(credentials.NewTLS(workerFacingTLS)))
-
-		ateletpb.RegisterWorkerSupportServer(workerFacingSrv, &workerSupportServer{
-			workers: workerService,
-			control: ateapi.NewControlClient(ateapiConn),
-		})
-		go func() {
-			if err := workerFacingSrv.Serve(workerFacingLis); err != nil {
-				serverboot.Fatal(ctx, "Failed to serve credential broker", err)
-			}
-		}()
+	herderCaller, err := spiffeid.FromString(*herderAllowedSPIFFEID)
+	if err != nil {
+		serverboot.Fatal(ctx, "Invalid --herder-allowed-spiffe-id", err)
 	}
-	if nodeName == "" {
-		serverboot.Fatal(ctx, "Failed to determine local node", fmt.Errorf("NODE_NAME must be set when --grpc-insecure is enabled"))
+	// Any pod can get a podidentity certificate, so also check the caller.
+	tlsCfg, err := ateletServerTLSConfig(*grpcServerCredBundle, *clientCACerts, verifyClientSPIFFEID(herderCaller))
+	if err != nil {
+		serverboot.Fatal(ctx, "Failed to build server TLS config", err)
 	}
-	// --- End Kagent ---
+	ateletCert, err := credbundle.Parse(*grpcServerCredBundle)
+	if err != nil {
+		serverboot.Fatal(ctx, "Failed to load atelet Pod identity", err)
+	}
+	ateletIdentity, err := substratex509.PodIdentityFromCertificate(ateletCert.Leaf)
+	if err != nil {
+		serverboot.Fatal(ctx, "Failed to load atelet Pod identity", err)
+	}
+	if ateletIdentity == nil {
+		serverboot.Fatal(ctx, "Failed to load atelet Pod identity", fmt.Errorf("credential bundle has no Pod identity"))
+	}
 
 	// SandboxConfigs and WorkerPools feed the workerSandboxSyncer: the pools
 	// tell it which SandboxConfig each local worker uses.
@@ -547,9 +492,7 @@ func main() {
 	// binary) is logged by the informer and leaves the files as they are.
 	//
 	// 0 disables periodic resync. Both react to watch events and retry on their own.
-	// --- Start Kagent ---
-	ateFactory, workerPodFactory := newWorkerInformers(ateClient, k8sClient, *watchNamespace, nodeName)
-	// --- End Kagent ---
+	ateFactory, workerPodFactory := newWorkerInformers(ateClient, k8sClient, *watchNamespace, ateletIdentity.NodeName)
 	eventBroadcaster := events.NewBroadcaster(&events.EventSinkImpl{Interface: k8sClient.EventsV1()})
 	if err := eventBroadcaster.StartRecordingToSinkWithContext(ctx); err != nil {
 		serverboot.Fatal(ctx, "Failed to start the event broadcaster", err)
@@ -577,10 +520,34 @@ func main() {
 	ateFactory.Start(stopCh)
 	workerPodFactory.Start(stopCh)
 
-	// --- Start Kagent ---
-	// Kagent starts the credential broker in the TLS branch above instead:
-	// with --grpc-insecure there is no Pod identity to secure it with.
-	// --- End Kagent ---
+	workerFacingTLS, err := ateletServerTLSConfig(*grpcServerCredBundle, *clientCACerts, verifyClientOnSameNode(ateletIdentity))
+	if err != nil {
+		serverboot.Fatal(ctx, "Failed to build credential broker TLS config", err)
+	}
+	if err := os.Remove(nodepath.WorkerSupportSocket); err != nil && !errors.Is(err, os.ErrNotExist) {
+		serverboot.Fatal(ctx, "Failed to remove stale credential broker socket", err)
+	}
+	workerFacingLis, err := net.Listen("unix", nodepath.WorkerSupportSocket)
+	if err != nil {
+		serverboot.Fatal(ctx, "Failed to listen for credential broker", err)
+	}
+	defer workerFacingLis.Close()
+	if err := os.Chmod(nodepath.WorkerSupportSocket, 0o600); err != nil {
+		serverboot.Fatal(ctx, "Failed to restrict credential broker socket", err)
+	}
+
+	workerFacingSrv := grpc.NewServer(grpc.Creds(credentials.NewTLS(workerFacingTLS)))
+
+	ateletpb.RegisterWorkerSupportServer(workerFacingSrv, &workerSupportServer{
+		workers: workerService,
+		control: ateapi.NewControlClient(ateapiConn),
+	})
+	go func() {
+		if err := workerFacingSrv.Serve(workerFacingLis); err != nil {
+			serverboot.Fatal(ctx, "Failed to serve credential broker", err)
+		}
+	}()
+
 	// Workers already registered with the control plane may be sent actors
 	// the moment atelet is reachable; the runtime index loaded above is what
 	// makes that safe after a restart.
@@ -589,9 +556,7 @@ func main() {
 		serverboot.Fatal(ctx, "Failed to listen", err)
 	}
 	close(serving)
-	// --- Start Kagent ---
-	svr := grpc.NewServer(serverOpts...)
-	// --- End Kagent ---
+	svr := grpc.NewServer(ateletServerOptions(credentials.NewTLS(tlsCfg))...)
 	ateletpb.RegisterAteletServer(svr, wmService)
 	reflection.Register(svr)
 	slog.InfoContext(ctx, "WorkersManagerService listening", slog.Any("address", lis.Addr()))
