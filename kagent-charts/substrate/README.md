@@ -2,10 +2,13 @@
 
 Helm chart for installing Agent Substrate.
 
-The chart uses mTLS and requires a prepared PostgreSQL database. It requires the
+The chart uses mTLS and requires a prepared PostgreSQL database. It also
+requires Pod Certificates and Cluster Trust Bundles. Kubernetes 1.37 and later
+serve them at `certificates.k8s.io/v1` by default, with no feature gates or
+`--runtime-config` changes. On Kubernetes 1.36, enable the
 `ClusterTrustBundle`, `ClusterTrustBundleProjection`, and
-`PodCertificateRequest` feature gates plus the `certificates.k8s.io/v1beta1`
-API.
+`PodCertificateRequest` feature gates and the `certificates.k8s.io/v1beta1`
+API. Kubernetes 1.35 and earlier are not supported.
 
 Install the [certificate controller](../substrate-podcert/README.md) as a separate
 release before preparing PostgreSQL or installing this chart. One controller
