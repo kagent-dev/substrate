@@ -40,9 +40,12 @@ Use the credentials from the substrate release's `rustfs.accessKey` and
 ## Values
 
 This chart reads the same value paths as the substrate chart for `atelet`,
-`objectStorePlugin.node`, `objectStorePlugin.extraEnv`, `preview`, `otel`,
-`image`, `imagePullSecrets`, `podLabels` and `global`, so the substrate release's
-values file can configure both releases.
+`objectStorePlugin.node`, `objectStorePlugin.extraEnv`,
+`objectStorePlugin.extraVolumes`, `objectStorePlugin.extraVolumeMounts`,
+`preview`, `otel`, `image`, `imagePullSecrets`, `podLabels` and `global`, so the
+substrate release's values file can configure both releases. For an object storage
+endpoint with a private CA, see
+[Private CA for object storage](../substrate/README.md#private-ca-for-object-storage).
 
 `podLabels` defaults to `{}` and adds labels to the atelet pod template.
 It cannot set `app`, which is reserved for the DaemonSet selector.

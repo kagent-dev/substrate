@@ -1,0 +1,148 @@
+# Copyright 2026 The Agent Substrate Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+suite: Object-store plugin volumes
+templates:
+- ate-api-server.yaml
+- ate-api-server-envvars.yaml
+- atelet.yaml
+release:
+  name: rel
+  namespace: ate-system
+tests:
+- it: mounts a private CA into both plugins
+  set:
+    objectStorePlugin.extraEnv:
+    - name: SSL_CERT_DIR
+      value: /run/objectstore-ca
+    objectStorePlugin.extraVolumes:
+    - name: objectstore-ca
+      configMap:
+        name: private-ca
+        items:
+        - key: ca.crt
+          path: ca.crt
+    objectStorePlugin.extraVolumeMounts:
+    - name: objectstore-ca
+      mountPath: /run/objectstore-ca
+      readOnly: true
+  asserts:
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: objectstore-ca
+        configMap:
+          name: private-ca
+          items:
+          - key: ca.crt
+            path: ca.crt
+    template: ate-api-server.yaml
+    documentSelector: &deployment
+      path: kind
+      value: Deployment
+  - contains:
+      path: spec.template.spec.initContainers[?(@.name == "objectstore-plugin")].volumeMounts
+      content:
+        name: objectstore-ca
+        mountPath: /run/objectstore-ca
+        readOnly: true
+    template: ate-api-server.yaml
+    documentSelector: *deployment
+  - contains:
+      path: spec.template.spec.initContainers[?(@.name == "objectstore-plugin")].env
+      content:
+        name: SSL_CERT_DIR
+        value: /run/objectstore-ca
+    template: ate-api-server.yaml
+    documentSelector: *deployment
+  - contains:
+      path: spec.template.spec.volumes
+      content:
+        name: objectstore-ca
+        configMap:
+          name: private-ca
+          items:
+          - key: ca.crt
+            path: ca.crt
+    template: atelet.yaml
+    documentSelector: &daemonset
+      path: kind
+      value: DaemonSet
+  - contains:
+      path: spec.template.spec.initContainers[?(@.name == "objectstore-plugin")].volumeMounts
+      content:
+        name: objectstore-ca
+        mountPath: /run/objectstore-ca
+        readOnly: true
+    template: atelet.yaml
+    documentSelector: *daemonset
+  - contains:
+      path: spec.template.spec.initContainers[?(@.name == "objectstore-plugin")].env
+      content:
+        name: SSL_CERT_DIR
+        value: /run/objectstore-ca
+    template: atelet.yaml
+    documentSelector: *daemonset
+  # The values reach only the plugins.
+  - notContains:
+      path: spec.template.spec.containers[0].volumeMounts
+      content:
+        name: objectstore-ca
+      any: true
+    template: ate-api-server.yaml
+    documentSelector: *deployment
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: SSL_CERT_DIR
+      any: true
+    template: ate-api-server.yaml
+    documentSelector: *deployment
+  - notContains:
+      path: spec.template.spec.containers[0].volumeMounts
+      content:
+        name: objectstore-ca
+      any: true
+    template: atelet.yaml
+    documentSelector: *daemonset
+  - notContains:
+      path: spec.template.spec.containers[0].env
+      content:
+        name: SSL_CERT_DIR
+      any: true
+    template: atelet.yaml
+    documentSelector: *daemonset
+
+- it: adds no volumes or mounts by default
+  asserts:
+  - lengthEqual:
+      path: spec.template.spec.initContainers[?(@.name == "objectstore-plugin")].volumeMounts
+      count: 3
+    template: ate-api-server.yaml
+    documentSelector: *deployment
+  - lengthEqual:
+      path: spec.template.spec.volumes
+      count: 8
+    template: ate-api-server.yaml
+    documentSelector: *deployment
+  - lengthEqual:
+      path: spec.template.spec.initContainers[?(@.name == "objectstore-plugin")].volumeMounts
+      count: 4
+    template: atelet.yaml
+    documentSelector: *daemonset
+  - lengthEqual:
+      path: spec.template.spec.volumes
+      count: 10
+    template: atelet.yaml
+    documentSelector: *daemonset

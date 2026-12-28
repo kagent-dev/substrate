@@ -301,6 +301,17 @@ func TestHelmAteletChartMatchesSubstrateChart(t *testing.T) {
 				"--set", "objectStore.credentialsSecret=store",
 			},
 		},
+		{
+			name:      "object store CA",
+			release:   "substrate",
+			namespace: "ate-system",
+			shared: []string{
+				"--set-json", `objectStorePlugin.extraEnv=[{"name": "SSL_CERT_DIR", "value": "/run/objectstore-ca"}]`,
+				"--set-json", `objectStorePlugin.extraVolumes=[{"name": "objectstore-ca", "configMap": {"name": "private-ca", "items": [{"key": "ca.crt", "path": "ca.crt"}]}}]`,
+				"--set-json", `objectStorePlugin.extraVolumeMounts=[{"name": "objectstore-ca", "mountPath": "/run/objectstore-ca", "readOnly": true}]`,
+			},
+			substrate: noRustFS,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want := helmTemplate(t, slices.Concat([]string{tc.release, "../../kagent-charts/substrate", "-n", tc.namespace,

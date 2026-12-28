@@ -208,6 +208,9 @@ spec:
         - name: servicedns-ca
           mountPath: /run/servicedns.podcert.ate.dev
           readOnly: true
+        {{- with .Values.objectStorePlugin.extraVolumeMounts }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       containers:
       - name: atelet
         image: {{ include "substrate.componentImage" (list "atelet" .) }}
@@ -328,6 +331,9 @@ spec:
       volumes:
       - name: objectstore-plugin
         emptyDir: {}
+      {{- with .Values.objectStorePlugin.extraVolumes }}
+      {{- toYaml . | nindent 6 }}
+      {{- end }}
       # --asset-staging-capacity bounds this volume.
       - name: asset-staging
         emptyDir: {}
