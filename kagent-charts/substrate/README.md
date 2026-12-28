@@ -163,6 +163,8 @@ objectStorePlugin:
     readOnly: true
 ```
 
+Helm replaces lists, so add `SSL_CERT_DIR` to any `extraEnv` entries you already set.
+
 The ConfigMap is in the release namespace and holds PEM certificates. The plugins
 trust them in addition to the CAs of their image. With the key listed under
 `items`, a missing ConfigMap or key keeps the `ate-api-server` and `atelet` pods
