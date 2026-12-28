@@ -243,6 +243,43 @@ tests:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+- it: names the bucket Job after a hash of its spec
+  template: rustfs.yaml
+  documentSelector:
+    path: kind
+    value: Job
+  asserts:
+  - equal:
+      path: metadata.name
+      value: custom-rustfs-bucket-init-93b50b79
+  - equal:
+      path: metadata.labels.app
+      value: rustfs-bucket-init
+  - equal:
+      path: spec.template.metadata.labels.app
+      value: rustfs-bucket-init
+- it: renames the bucket Job when its pod template changes
+  template: rustfs.yaml
+  set:
+    images.awsCli: amazon/aws-cli:2.38.6
+  documentSelector:
+    path: kind
+    value: Job
+  asserts:
+  - equal:
+      path: metadata.name
+      value: custom-rustfs-bucket-init-f160823c
+- it: keeps the bucket Job name within 63 characters
+  template: rustfs.yaml
+  release:
+    name: substrate-release-with-a-long-name-for-tests
+  documentSelector:
+    path: kind
+    value: Job
+  asserts:
+  - matchRegex:
+      path: metadata.name
+      pattern: ^substrate-release-with-a-long-name-for-tests-rustfs-bu-[0-9a-f]{8}$
 - it: drops privileges in RustFS and its bucket Job
   template: rustfs.yaml
   documentSelector:
@@ -396,7 +433,7 @@ tests:
       content:
         protocol: TCP
         port: statusz
-- it: allows the named bucket initialization job to reach RustFS
+- it: allows the bucket initialization job to reach RustFS
   template: rustfs.yaml
   documentSelector:
     path: kind
@@ -410,7 +447,7 @@ tests:
       content:
         podSelector:
           matchLabels:
-            batch.kubernetes.io/job-name: custom-rustfs-bucket-init
+            app: rustfs-bucket-init
   - equal:
       path: spec.ingress[0].ports
       value:
