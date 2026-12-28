@@ -195,6 +195,11 @@ spec:
       {{- with include "substrate.imagePullSecrets" . }}{{- . | nindent 6 }}{{- end }}
       containers:
       - name: agentgateway
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          capabilities:
+            drop: [ALL]
         image: {{ include "substrate.thirdPartyImage" (list .Values.images.agentgateway .) }}
         resources:
 {{ toYaml .Values.atenetRouter.agentgateway.resources | indent 10 }}
