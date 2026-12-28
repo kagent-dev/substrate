@@ -79,6 +79,7 @@ spec:
       {{- end }}
 {{- if include "substrate.pinIDs" . }}
       securityContext:
+        runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
         fsGroup: 10001
@@ -86,6 +87,10 @@ spec:
       {{- with include "substrate.imagePullSecrets" . }}{{- . | nindent 6 }}{{- end }}
       containers:
       - name: rustfs
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
         image: {{ include "substrate.thirdPartyImage" (list .Values.images.rustfs .) }}
         resources:
 {{ toYaml .Values.rustfs.resources | indent 10 }}
@@ -131,9 +136,20 @@ spec:
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+{{- if include "substrate.pinIDs" . }}
+      # The AWS CLI image runs as root, so set a non-root UID.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+{{- end }}
       {{- with include "substrate.imagePullSecrets" . }}{{- . | nindent 6 }}{{- end }}
       containers:
       - name: create-bucket
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
         image: {{ include "substrate.thirdPartyImage" (list .Values.images.awsCli .) }}
         resources:
 {{ toYaml .Values.rustfs.bucketInit.resources | indent 10 }}

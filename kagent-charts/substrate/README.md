@@ -236,9 +236,9 @@ Stop the actors on each node before deleting its old image cache
 
 When upgrading an installation with RustFS enabled, delete its completed bucket
 initializer Job before running `helm upgrade`. The default Job name is
-`rustfs-bucket-init` in the release namespace. This update changes the AWS CLI
-image, and Kubernetes cannot patch an existing Job's pod template. Helm
-recreates the Job, which keeps the existing bucket and its contents.
+`rustfs-bucket-init` in the release namespace. This update changes the Job's
+pod template, which Kubernetes cannot patch. Helm recreates the Job, which
+keeps the existing bucket and its contents.
 
 The router now requires mTLS on ports 8443 and 8444. Set
 `atenetRouter.ingressAllowedSPIFFEIDs` to the client identities allowed to reach
