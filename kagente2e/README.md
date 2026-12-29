@@ -189,7 +189,11 @@ E2E_FAULTS=1 hack/fork/run-e2e.sh kagente2e ./faults -v
 CI finds fork test modules with `hack/fork/e2e-modules.sh` and runs each one:
 
 - `kagent-helm-e2e` / `fork-contract` checks that each module's `go.mod` is tidy,
-  then runs vet and `go test -count=1 ./...`. The tests read files outside
+  and that it builds each dependency at the version the root `go.mod` ships
+  (`hack/fork/check-module-versions.sh`). Tidy never lowers a version, so a
+  module copied from a newer branch would otherwise test the release's code
+  against dependencies the release doesn't ship. It then runs vet and
+  `go test -count=1 ./...`. The tests read files outside
   the module, which Go's test cache doesn't track. Without `--e2e`, the
   cluster suites do nothing.
 - `kagent-helm-e2e` / `e2e-test (gvisor|microvm)` runs each module's cluster suites
@@ -199,4 +203,7 @@ CI finds fork test modules with `hack/fork/e2e-modules.sh` and runs each one:
 - `kagent-insecure-e2e` runs the insecure lane, which currently fails (see
   the known defect above).
 - `kagent-faults-e2e` runs the faults lane on pull requests, on pushes to
-  `main`, nightly and on demand.
+  `main` and release branches, nightly and on demand.
+- `kagent-release-nightly` runs the faults lane on each release
+  branch every night. GitHub runs `schedule` triggers only on the default
+  branch, so the lanes' own schedules never test a release branch.
