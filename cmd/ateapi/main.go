@@ -97,7 +97,7 @@ var (
 	// --- Start Kagent ---
 	ateletInsecure = pflag.Bool("atelet-insecure", false, "Dial atelet without transport security. Intended only for local clusters without Pod Certificates.")
 	// --- End Kagent ---
-	ateletConnPoolSize = pflag.Int("atelet-conn-pool-size", controlapi.DefaultAteletConnPoolSize, "Maximum number of pooled per-node atelet gRPC connections. Evicted connections drain until in-flight RPCs finish. Must be at least 1.")
+	ateletConnPoolSize = pflag.Int("atelet-conn-pool-size", controlapi.DefaultAteletConnPoolSize, "Maximum number of pooled atelet gRPC connections kept when idle. Active connections stay open until in-flight RPCs finish and excess entries close on release. Must be at least 1.")
 
 	drainDelay   = pflag.Duration("drain-delay", 13*time.Second, "How long to keep accepting new work after SIGTERM, before starting the gRPC drain.")
 	drainTimeout = pflag.Duration("drain-timeout", 15*time.Second, "Deadline for the graceful gRPC drain on shutdown. In-flight RPCs still running past it are forcefully cancelled.")

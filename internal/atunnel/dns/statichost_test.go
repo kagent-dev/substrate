@@ -166,7 +166,8 @@ func TestDNSHandlerAnswersStaticHosts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			lim := newLimiter()
 			pending := newPendingRequests(lim, newFakeUDPConnPool())
-			h := newDNSHandler(pending, lim, egressPolicyCheck(t.Context(), tc.policy), nil)
+			allow, useFake := egressPolicyCheck(t.Context(), tc.policy)
+			h := newDNSHandler(pending, lim, allow, useFake, nil, nil)
 			static := tc.static
 			if static == nil {
 				static = []string{"llm.internal", "mcp.internal"}

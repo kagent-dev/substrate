@@ -36,6 +36,14 @@ Using a gated feature in the Control API requires enabling the gate on the serve
 <!-- BEGIN GENERATED: preview-gates -->
 <!-- Do not edit this section by hand. Edit internal/preview/preview.go and run hack/update/codegen.sh. -->
 
+### `ActorActivationUIDMetadata`
+
+Lets a systemInfo volume's `actorMetadata` data source project `ACTOR_METADATA_FIELD_ACTIVATION_UID`, which identifies the actor's current run or restore.
+
+- Enable: `--preview=ActorActivationUIDMetadata` on the server and client opt-in (`kubectl ate --preview` or `Ate-Preview-Allowed: true`).
+- Version: introduced in v1.2 (off by default).
+- Docs: [SystemInfo Volumes](api-guide.md#systeminfo-volumes)
+
 ### `ActorIPv6`
 
 Adds IPv6 to actor networks on workers whose Pods have an IPv6 address (required on IPv6-only clusters). Actor networks retain their private IPv4 link for ingress, DNS, and wakeup probes, so applications must listen on IPv4 or a dual-stack socket.
@@ -59,6 +67,14 @@ Enables HTTPS upstream client certificates and certificate-bound actor JWTs (`tl
 - Enable: `--preview=EgressClientCertificates` on the server and client opt-in (`kubectl ate --preview` or `Ate-Preview-Allowed: true`).
 - Version: introduced in v1.1 (off by default).
 - Docs: [MintActorCertificate](api-guide.md#mintactorcertificate), [Actor JWTs](../guides/actor-jwts.md)
+
+### `EgressTCPHostnameRules`
+
+Enables `tcp` egress rules matched by hostname. This is implemented by correlating DNS names with fake addresses in the worker so connections are tunneled to the egress gateway by name.
+
+- Enable: `--preview=EgressTCPHostnameRules` on the server and client opt-in (`kubectl ate --preview` or `Ate-Preview-Allowed: true`).
+- Version: introduced in v1.1 (off by default).
+- Docs: [DNS Correlation](../guides/dns-correlation.md)
 
 ### `ExternalVolumes`
 

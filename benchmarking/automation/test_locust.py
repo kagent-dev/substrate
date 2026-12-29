@@ -16,8 +16,11 @@
 python3 benchmarking/automation/test_locust.py"""
 
 import contextlib
+import glob
 import io
+import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -137,7 +140,7 @@ class PreTestTest(unittest.TestCase):
 class JobTest(unittest.TestCase):
     def render(self, test):
         subs = {
-            "JOB_NAME": "j", "NAME": "t", "TAG": "c", "IMAGE": "i", "DEST": "d", "RUN_TS": 1,
+            "JOB_NAME": "j", "NAME": "t", "TAG": "c", "IMAGE": "i", "RUN_TS": 1,
             **locust.job_subs(test),
         }
         tmpl = locust.job_tmpl(os.path.join(os.path.dirname(__file__), "manifests"))
@@ -176,10 +179,26 @@ class JobTest(unittest.TestCase):
 
 class TestsYamlTest(unittest.TestCase):
     def test_entries_validate(self):
-        path = os.path.join(os.path.dirname(__file__), "tests.yaml")
-        with open(path) as f:
-            tests = yaml.safe_load(f)["tests"]
-        orchestrator.validate_and_normalize_tests(tests)
+        here = os.path.dirname(__file__)
+        paths = [os.path.join(here, "tests.yaml"),
+                 *glob.glob(os.path.join(here, "baselines", "*.yaml"))]
+        for path in paths:
+            with self.subTest(path=os.path.relpath(path, here)), open(path) as f:
+                orchestrator.validate_and_normalize_tests(yaml.safe_load(f)["tests"])
+
+    def test_baseline_entries_name_their_version(self):
+        # A baseline file's results are compared by version, so each entry
+        # must carry the version of the file it is in.
+        here = os.path.dirname(__file__)
+        for path in glob.glob(os.path.join(here, "baselines", "*.yaml")):
+            version = re.search(r"-(v\d+)\.yaml$", path).group(1)
+            with open(path) as f:
+                tests = yaml.safe_load(f)["tests"]
+            for test in tests:
+                with self.subTest(test=test["name"]):
+                    _, md = orchestrator.split_metadata_flag(test)
+                    self.assertEqual(md.get("baseline_version"), version)
+                    self.assertIn(f"_{version}_", test["name"])
 
 
 class ValidateWorkersTest(unittest.TestCase):
@@ -298,14 +317,29 @@ class WorkloadsTest(unittest.TestCase):
 
     def test_sweperf_installs_workers_then_the_selected_tasks(self):
         test = entry(file="/app/tests/sweperf.py", workloads={"tasks": ["astropy-7336"]}, workerWaitTimeout="900")
-        config = {"tasks": ["astropy-7336"], "template": "sweperf-astropy-7336", "workerWaitTimeout": 900}
+        config = {"tasks": ["astropy-7336"], "workerWaitTimeout": 900}
         self.assertEqual(self.installed(test), {"sweperf.install": [config], "workers.install": [test]})
         self.assertEqual(self.order, ["workers.install", "sweperf.install"])
         # The workers outlive the uninstall; teardown_workloads removes them.
         self.assertEqual(self.calls(locust.uninstall_workloads, test), {"sweperf.uninstall": [config]})
 
+    def test_sweperf_returns_workload_config_and_job_subs_serializes_it(self):
+        test = entry(file="/app/tests/sweperf.py", workloads={"tasks": ["astropy-7336", "django-11099"]})
+        want_cfg = {
+            "sweperf_tasks": [
+                {"template": "sweperf-astropy-7336", "steps": 21},
+                {"template": "sweperf-django-11099", "steps": 15},
+            ]
+        }
+        with mock.patch.object(workers, "install"), \
+             mock.patch.object(sweperf, "install", return_value=want_cfg):
+            got = locust.workloads(test)
+        self.assertEqual(got, want_cfg)
+        self.assertEqual(json.loads(locust.job_subs(test, got)["WORKLOAD_CONFIG"]), want_cfg)
+        self.assertEqual(locust.job_subs(test)["WORKLOAD_CONFIG"], "{}")
+
     def test_failed_uninstall_leaves_the_workers_for_the_retry(self):
-        test = entry(file="/app/tests/sweperf.py")
+        test = entry(file="/app/tests/sweperf.py", workloads={"tasks": ["astropy-7336"]})
         with mock.patch.object(sweperf, "uninstall", side_effect=RuntimeError("ate-api down")), \
              mock.patch.object(workers, "teardown") as unpool:
             with self.assertRaisesRegex(RuntimeError, "ate-api down"):
@@ -314,8 +348,8 @@ class WorkloadsTest(unittest.TestCase):
 
     def test_every_uninstall_failure_is_printed(self):
         configs = [
-            {"tasks": ["astropy-7336"], "template": "sweperf-astropy-7336"},
-            {"tasks": ["django-11099"], "template": "sweperf-django-11099"},
+            {"tasks": ["astropy-7336"]},
+            {"tasks": ["django-11099"]},
         ]
         out = io.StringIO()
         # Uninstalls run in reverse, so django's runs first.
@@ -338,37 +372,51 @@ class WorkloadsTest(unittest.TestCase):
             with self.subTest(block=block), self.assertRaisesRegex(ValueError, want):
                 locust.check_workloads(entry(file="/app/tests/sweperf.py", workloads=block))
 
-    def test_sweperf_invalid_template(self):
+    def test_sweperf_rejects_disallowed_task_flags_and_empty_tasks(self):
         for fields, want in (
-            ({"flags": ["--sweperf-template", "django-11099"]}, "must name a sweperf-<task> template"),
-            ({"flags": ["--max-wait-time", "1", "--sweperf-template"]}, "--sweperf-template needs a value"),
+            ({"flags": ["--sweperf-template", "sweperf-django-11099"]}, "--sweperf-template cannot be set in flags"),
+            ({"flags": ["--sweperf-template=sweperf-django-11099"]}, "--sweperf-template cannot be set in flags"),
+            ({"flags": ["--sweperf-total-steps", "15"]}, "--sweperf-total-steps cannot be set in flags"),
+            ({"flags": ["--sweperf-total-steps=15"]}, "--sweperf-total-steps cannot be set in flags"),
             ({"workloads": {"tasks": []}}, "tasks must be a non-empty list"),
         ):
             with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, want):
                 locust.check_workloads(entry(file="/app/tests/sweperf.py", **fields))
 
-    def test_sweperf_defaults_to_the_template_task(self):
-        for flags, want in (
-            ([], ["astropy-7336"]),
-            (["--sweperf-template", "sweperf-django-11099"], ["django-11099"]),
-            (["--sweperf-template=sweperf-django-11099"], ["django-11099"]),
-            (["--sweperf-template", "sweperf-sympy-13647", "--sweperf-template=sweperf-django-11099"], ["django-11099"]),
+    def test_glutton_template_picks_the_workload(self):
+        for fields, want in (
+            ({}, ("glutton", {})),
+            ({"flags": ["--glutton-template", "glutton-durdir-data"]}, ("glutton", {"templates": ["glutton-durdir-data"]})),
+            (
+                {"flags": ["--glutton-template", "glutton-node"], "actorMemory": "1Gi", "workerWaitTimeout": "900"},
+                ("glutton", {"templates": ["glutton-node"], "actorMemory": "1Gi", "workerWaitTimeout": 900}),
+            ),
+            (
+                {"flags": ["--glutton-template=glutton-node", "--mem-target", "512Mi"]},
+                ("glutton", {"templates": ["glutton-node"]}),
+            ),
         ):
-            with self.subTest(flags=flags):
-                test = entry(file="/app/tests/sweperf.py", flags=flags)
-                self.assertEqual(
-                    self.installed(test)["sweperf.install"], [{"tasks": want, "template": f"sweperf-{want[0]}"}]
-                )
+            with self.subTest(fields=fields):
+                test = entry(file="/app/tests/glutton.py", **fields)
+                name, cfg = want
+                self.assertEqual(self.installed(test), {f"{name}.install": [cfg], "workers.install": [test]})
+                self.assertEqual(self.order, ["workers.install", f"{name}.install"])
 
-    def test_sweperf_template_task_must_be_selected(self):
-        for tasks, flags, want in (
-            (["django-*"], [], "task 'astropy-7336' is not among the selected tasks"),
-            # "*" selects only catalog tasks.
-            (["*"], ["--sweperf-template", "sweperf-no-such-task"], "task 'no-such-task' is not among the selected tasks"),
+    def test_glutton_invalid_template_or_timeout(self):
+        for fields, want in (
+            ({"flags": ["--glutton-template"]}, "--glutton-template needs a value"),
+            ({"flags": ["--glutton-template", "glutton-nod"]}, "unknown template 'glutton-nod'"),
+            ({"flags": ["--glutton-template", "glutton-node"], "actorMemory": "1GB"}, "is not a memory quantity"),
         ):
-            test = entry(file="/app/tests/sweperf.py", workloads={"tasks": tasks}, flags=flags)
-            with self.subTest(tasks=tasks, flags=flags), self.assertRaisesRegex(ValueError, want):
-                locust.check_workloads(test)
+            with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, want):
+                locust.check_workloads(entry(file="/app/tests/glutton.py", **fields))
+
+    def test_sweperf_requires_workloads_tasks(self):
+        for fields in ({}, {"workloads": {}}):
+            with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, r"workloads\.tasks is required"):
+                locust.check_workloads(entry(file="/app/tests/sweperf.py", **fields))
+        test = entry(file="/app/tests/sweperf.py", workloads={"tasks": ["*"]})
+        self.assertEqual(self.installed(test)["sweperf.install"], [{"tasks": ["*"]}])
 
     def test_invalid_config_fails_before_workers(self):
         test = entry(file="/app/tests/sweperf.py", workloads={"tasks": ["astropy-7336", "no-such-task"]})
@@ -378,8 +426,10 @@ class WorkloadsTest(unittest.TestCase):
         pool.assert_not_called()
 
     def test_check_workloads(self):
-        with open(REPO_ROOT / "benchmarking/automation/tests.yaml") as f:
-            tests = yaml.safe_load(f)["tests"]
+        tests = []
+        for path in ("tests.yaml", *glob.glob("baselines/*.yaml", root_dir=REPO_ROOT / "benchmarking/automation")):
+            with open(REPO_ROOT / "benchmarking/automation" / path) as f:
+                tests += yaml.safe_load(f)["tests"]
         for test in tests:
             if test["type"] == "locust":
                 with self.subTest(test=test["name"]):

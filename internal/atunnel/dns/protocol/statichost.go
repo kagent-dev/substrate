@@ -29,30 +29,3 @@ func NoDataPacket(hdr dnsmessage.Header, q dnsmessage.Question) []byte {
 	pkt[3] &^= rcodeMask
 	return pkt
 }
-
-// AddressPacket returns a serialized response to the question q whose answer
-// is one A record holding addr, cacheable for ttl seconds. If the response
-// cannot be built, it returns a SERVFAIL response.
-func AddressPacket(hdr dnsmessage.Header, q dnsmessage.Question, addr [4]byte, ttl uint32) []byte {
-	b := dnsmessage.NewBuilder(nil, responseHeader(hdr, dnsmessage.RCodeSuccess))
-	if err := b.StartQuestions(); err != nil {
-		return ErrorPacket(hdr, dnsmessage.RCodeServerFailure, &q)
-	}
-	if err := b.Question(q); err != nil {
-		return ErrorPacket(hdr, dnsmessage.RCodeServerFailure, &q)
-	}
-	if err := b.StartAnswers(); err != nil {
-		return ErrorPacket(hdr, dnsmessage.RCodeServerFailure, &q)
-	}
-	if err := b.AResource(
-		dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: ttl},
-		dnsmessage.AResource{A: addr},
-	); err != nil {
-		return ErrorPacket(hdr, dnsmessage.RCodeServerFailure, &q)
-	}
-	out, err := b.Finish()
-	if err != nil {
-		return ErrorPacket(hdr, dnsmessage.RCodeServerFailure, &q)
-	}
-	return out
-}

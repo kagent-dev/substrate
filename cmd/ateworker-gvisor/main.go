@@ -282,7 +282,7 @@ func do(ctx context.Context) error {
 		return err
 	}
 	actorLogger := actorlog.NewActorLogger(syncedWriter, metadata.OnGCE())
-	tunnel, err := atunnel.Start(ctx, *tunnelConfig, actornet.ActorHTTPUpstream, mp.Meter(serviceName))
+	tunnel, err := atunnel.Start(ctx, *tunnelConfig, actornet.ActorHTTPUpstream, mp.Meter(serviceName), previewGates)
 	if err != nil {
 		return err
 	}
@@ -1006,13 +1006,25 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 			return nil, fmt.Errorf("while waiting to checkpoint: %w", ctx.Err())
 		}
 	}
-	// the sentry leaves its sandbox leaf for the checkpoint cgroup
+	// the checkpoint lifts the sandbox leaf's memory.high, or moves the sentry
+	// out of the leaf
 	var memoryLimit uint64
 	if hosted != nil {
 		memoryLimit = hosted.memory.Pause()
 	}
-	cacheHigh, borrowed := s.checkpointCacheLimit(hosted, req.GetActorUid())
-	err = checkpointIsolated(ctx, s.cgroupRoot, req.GetActorUid(), cacheHigh, req.GetActorDirs(), checkpointFn, terminate)
+	var tunnelFiles []string
+	checkpointWithTunnel := func(ctx context.Context) error {
+		if err := checkpointFn(ctx); err != nil {
+			return err
+		}
+		// Saved after the sandbox has exited and before terminate tears down
+		// the actor's network state.
+		tunnelFiles = s.tunnel.Checkpoint(ctx, attribution, checkpointPath)
+		return nil
+	}
+	cache := s.checkpointCacheLimit(hosted, req.GetActorUid())
+	waitExit := func() bool { return waitSandboxExited(context.WithoutCancel(ctx), sandbox) }
+	err = checkpointIsolated(ctx, s.cgroupRoot, req.GetActorUid(), cache.high, cache.leafUsed, req.GetActorDirs(), hosted, waitExit, checkpointWithTunnel, terminate)
 	if s.checkpointWrites != nil {
 		<-s.checkpointWrites
 	}
@@ -1020,7 +1032,7 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 		if hosted != nil {
 			hosted.memory.Resume(memoryLimit)
 		}
-		s.borrow.Return(borrowed)
+		s.borrow.Return(cache.borrowed)
 		return nil, err
 	}
 
@@ -1029,7 +1041,7 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 	// rather than a hardcoded list.
 	snapshotFiles, err := listSnapshotFiles(checkpointPath)
 	if err != nil {
-		s.borrow.Return(borrowed)
+		s.borrow.Return(cache.borrowed)
 		return nil, fmt.Errorf("while listing checkpoint files: %w", err)
 	}
 	// the borrowed page cache is returned once it is clean, and reclaimable
@@ -1037,11 +1049,12 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 	for i, f := range snapshotFiles {
 		written[i] = filepath.Join(checkpointPath, f)
 	}
-	if err := snapshotcache.StartWriteback(written, s.checkpointFlush(cacheHigh, borrowed), func() { s.borrow.Return(borrowed) }); err != nil {
-		s.borrow.Return(borrowed)
+	if err := snapshotcache.StartWriteback(written, s.checkpointFlush(cache.high, cache.borrowed), func() { s.borrow.Return(cache.borrowed) }); err != nil {
+		s.borrow.Return(cache.borrowed)
 		slog.WarnContext(ctx, "Failed to start checkpoint writeback", slog.String("actorUID", req.GetActorUid()), slog.Any("err", err))
 	}
 	durableFiles := durableSnapshotFiles(snapshotFiles)
+	durableFiles = append(durableFiles, tunnelFiles...)
 
 	s.actorLogger.EmitLifecycleLog(ctx, "Actor checkpointed", attribution)
 
@@ -1052,18 +1065,21 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 	return resp, nil
 }
 
-// waitSandboxExited waits for the checkpointed sandbox to exit.
+// waitSandboxExited waits for the checkpointed sandbox to exit, and reports
+// whether it did.
 //
 // TODO: remove it from the checkpoint path once substrate uses a gVisor
 // release with https://github.com/gvisor/gvisor/pull/17781, where runsc
 // checkpoint waits for the sandbox to stop.
-func waitSandboxExited(ctx context.Context, sandbox *sandboxProcess) {
+func waitSandboxExited(ctx context.Context, sandbox *sandboxProcess) bool {
 	if sandbox == nil {
-		return
+		return false
 	}
 	if err := sandbox.waitExited(ctx, sandboxExitTimeout); err != nil {
 		slog.WarnContext(ctx, "Sandbox did not exit after checkpoint", slog.Any("err", err))
+		return false
 	}
+	return true
 }
 
 // listSnapshotFiles returns the (relative) names of regular files directly under
@@ -1159,6 +1175,11 @@ func (s *AteWorkerService) RestoreWorkload(ctx context.Context, req *ateworkerpb
 	//   * The OCI bundles of the application containers are set up.
 	//   * Checkpoint downloaded and placed on disk
 
+	// Restored before the network serves, so kept state is in place from the
+	// actor's first connection.
+	if err := s.tunnel.Restore(attribution, req.GetActorDirs().GetRestoreDir()); err != nil {
+		return nil, err
+	}
 	egress, err := s.tunnel.PrepareEgress(ctx, attribution, req.GetEgressGateway())
 	timing.egressPrepare = lap(&tLast)
 	if err != nil {

@@ -35,7 +35,6 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
-	"k8s.io/client-go/tools/cache"
 )
 
 // testWorkerUID derives a stable pod UID from a pod name, for Workers seeded
@@ -436,7 +435,7 @@ func (s workerDeletedDuringReleaseStore) UpdateActorAndRelease(ctx context.Conte
 		return nil, nil, err
 		// --- End Kagent ---
 	}
-	dialer := NewAteletDialer(cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{byNode: nil}), "", "", "")
+	dialer := newDanglingDialer()
 	if err := NewWorkerWorkflow(noLeaseStore(s), dialer, testGates).releaseBoundActor(ctx, worker, assignment); err != nil {
 		// --- Start Kagent ---
 		return nil, nil, err

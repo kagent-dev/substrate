@@ -20,6 +20,9 @@ PodCertificateRequest and ClusterTrustBundle APIs in `certificates.k8s.io`,
 served at `v1` or `v1beta1`, and its pods mount `podCertificate` and
 `clusterTrustBundle` projected volumes.
 
+Worker nodes need Linux 6.7 or later, or 6.6.23 or later on the 6.6 line. Actor
+root filesystems use the overlayfs `lowerdir+` option.
+
 Kubernetes 1.37 and later serve both APIs at `v1` and turn these features on by
 default.
 
@@ -308,6 +311,7 @@ demos, the [benchmarks](benchmarking.md#settings), and the
 | `actorJWT.issuer`                            | `ACTOR_JWT_ISSUER`                              | `--actor-jwt-issuer`                               | —                     | (global)                                 |
 | `ateapi.authz.bootstrapOwners`               | `ATE_API_AUTHZ_BOOTSTRAP_OWNERS`                | `--ateapi-authz-bootstrap-owners`                  | `system:serviceaccount:<namespace>:ate-client` | (global)                                 |
 | `ateapi.authz.egressGatewayExtraSPIFFEIDs`   | `ATE_EGRESS_GATEWAY_EXTRA_SPIFFE_IDS`           | `--egress-gateway-extra-spiffe-ids`                | —                     | (global)                                 |
+| `ateapi.authz.ingressRouterExtraSPIFFEIDs`   | `ATE_INGRESS_ROUTER_EXTRA_SPIFFE_IDS`           | `--ingress-router-extra-spiffe-ids`                | —                     | (global)                                 |
 | `ateapi.defaultEgressGatewayAddress`         | `ATE_DEFAULT_EGRESS_GATEWAY_ADDRESS`            | `--default-egress-gateway-address`                 | `atenet-egress.ate-system.svc:443` | (global)                                 |
 | `ateapi.expectedJWTIssuer`                   | `EXPECTED_JWT_ISSUER`                           | `--ateapi-expected-jwt-issuer`                     | —                     | (global)                                 |
 | `ateapi.logLevel`                            | `ATE_API_LOG_LEVEL`                             | `--ateapi-log-level`                               | —                     | (global)                                 |

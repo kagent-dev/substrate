@@ -24,6 +24,7 @@ Flag registration lives in the modules that own each flag:
   * --mem-target / --mem-churn / --mem-read → common.memload_config.add_memload_arguments
   * --cpu-cores / --cpu-duty-cycle  → common.cpuload_config.add_cpuload_arguments
   * --max-pings-per-wake            → common.ping_config.add_ping_arguments
+  * --glutton-template              → common.glutton_config.add_glutton_arguments
   * --target-rps / --burst-size     → common.rate_config.add_rate_arguments
 
 This module ties them together so boomer-Go workers can pick up the values
@@ -46,9 +47,11 @@ class that consumes it.
 import argparse
 import json
 import logging
+import os
 import threading
 from collections.abc import Iterable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +64,10 @@ _FLAGS = {
     "--min-live-time": float,
     "--max-live-time": float,
     "--durdir-file-size-bytes": int,
+    "--durdir-read-bytes": int,
+    "--durdir-churn-bytes": int,
+    "--durdir-num-files": int,
+    "--durdir-access-mode": str,
     "--resume-mode": str,
     "--lifecycle-mode": str,
     "--durdir-read-mode": str,
@@ -71,6 +78,7 @@ _FLAGS = {
     "--cpu-cores": int,
     "--cpu-duty-cycle": float,
     "--max-pings-per-wake": int,
+    "--glutton-template": str,
     "--sweperf-template": str,
     "--sweperf-total-steps": int,
     "--sweperf-num-cycles": int,
@@ -95,24 +103,52 @@ def _attr(flag: str) -> str:
     return flag.lstrip("-").replace("-", "_")
 
 
-def build_config_json(argv: Iterable[str]) -> str:
+def parse_workload_config(raw: str | None) -> dict[str, Any]:
+    """Parse the WORKLOAD_CONFIG JSON object.
+
+    Returns {} when raw is None or empty.
+    """
+    if not raw or not raw.strip():
+        return {}
+    try:
+        obj = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"WORKLOAD_CONFIG is not valid JSON: {e}") from e
+    if not isinstance(obj, dict):
+        raise ValueError("WORKLOAD_CONFIG must be a JSON object")
+    return obj
+
+
+def build_config_json(
+    argv: Iterable[str], workload_config: dict[str, Any] | None = None
+) -> str:
     """Parse `argv` and return the JSON config payload for boomer-worker's
     --config-json flag. Unknown args are ignored; unset flags are omitted so
-    boomer falls back to its own defaults."""
+    boomer falls back to its own defaults. Any keys in workload_config are
+    copied wholesale into the payload."""
     p = argparse.ArgumentParser(add_help=False)
     for flag, type_func in _FLAGS.items():
         p.add_argument(flag, type=type_func)
     parsed, _ = p.parse_known_args(argv)
-    cfg = {
+    cfg: dict[str, Any] = {
         _attr(f): getattr(parsed, _attr(f))
         for f in _FLAGS
         if getattr(parsed, _attr(f)) is not None
     }
+    if workload_config:
+        cfg.update(workload_config)
     return json.dumps(cfg) if cfg else ""
 
 
-def _payload(parsed_options) -> dict[str, float | int | str | None]:
-    return {_attr(f): getattr(parsed_options, _attr(f), None) for f in _FLAGS}
+def _payload(
+    parsed_options, workload_config: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        _attr(f): getattr(parsed_options, _attr(f), None) for f in _FLAGS
+    }
+    if workload_config:
+        payload.update(workload_config)
+    return payload
 
 
 def serve_config_headless(environment, port: int) -> None:
@@ -133,12 +169,14 @@ def serve_config_headless(environment, port: int) -> None:
     on the network.
     """
 
+    workload_config = parse_workload_config(os.environ.get("WORKLOAD_CONFIG"))
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802 - name comes from the library
             if self.path.split("?", 1)[0] != "/boomer-config":
                 self.send_error(404)
                 return
-            body = json.dumps(_payload(environment.parsed_options)).encode()
+            body = json.dumps(_payload(environment.parsed_options, workload_config)).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -166,6 +204,7 @@ def init_boomer_config() -> None:
     from common.agentsession_config import add_agentsession_arguments  # noqa: F401
     from common.cpuload_config import add_cpuload_arguments
     from common.durdir_config import add_durdir_arguments
+    from common.glutton_config import add_glutton_arguments
     from common.lifecycle_mode import add_lifecycle_mode_arguments
     from common.memload_config import add_memload_arguments
     from common.ping_config import add_ping_arguments
@@ -206,8 +245,10 @@ def init_boomer_config() -> None:
                 serve_config_headless(environment, port)
             return
 
+        workload_config = parse_workload_config(os.environ.get("WORKLOAD_CONFIG"))
+
         @environment.web_ui.app.route("/boomer-config")
-        def boomer_config() -> dict[str, float | int | str | None]:
-            return _payload(environment.parsed_options)
+        def boomer_config() -> dict[str, Any]:
+            return _payload(environment.parsed_options, workload_config)
 
         logger.info("Registered /boomer-config endpoint for boomer workers")
