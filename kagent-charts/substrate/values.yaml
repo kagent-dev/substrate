@@ -105,6 +105,9 @@ atelet:
   nodeSelector: {}
   extraArgs: []
   extraEnv: []
+  # Extra Kubernetes volumes in the atelet pod and mounts in the atelet container.
+  extraVolumes: []
+  extraVolumeMounts: []
   resources:
     requests:
       cpu: 50m

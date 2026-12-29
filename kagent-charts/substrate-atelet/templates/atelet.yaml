@@ -295,6 +295,9 @@ spec:
           initialDelaySeconds: 10
           periodSeconds: 10
         volumeMounts:
+        {{- with .Values.atelet.extraVolumeMounts }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
         - name: objectstore-plugin
           mountPath: /run/objectstore-plugin
         - name: ate-base
@@ -330,6 +333,9 @@ spec:
           mountPath: /var/run/secrets/kubernetes.io/serviceaccount
           readOnly: true
       volumes:
+      {{- with .Values.atelet.extraVolumes }}
+      {{- toYaml . | nindent 6 }}
+      {{- end }}
       - name: objectstore-plugin
         emptyDir: {}
       # --asset-staging-capacity bounds this volume.
