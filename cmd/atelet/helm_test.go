@@ -285,6 +285,8 @@ func TestHelmAteletChartMatchesSubstrateChart(t *testing.T) {
 				"--set", "preview[0]=ALL",
 				"--set", "otel.endpoint=http://collector:4317",
 				"--set", "atelet.nodeSelector.pool=agents",
+				"--set-json", `atelet.extraVolumes=[{"name":"corporate-ca","configMap":{"name":"corporate-ca"}}]`,
+				"--set-json", `atelet.extraVolumeMounts=[{"name":"corporate-ca","mountPath":"/run/corporate-ca","readOnly":true}]`,
 				"--set", "image.tag=test",
 			},
 			substrate: append([]string{"--set-json", `objectStorePlugin.extraEnv=[
