@@ -215,9 +215,51 @@ tests:
   - equal:
       path: spec.template.spec.securityContext
       value:
+        runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
         fsGroup: 10001
+- it: runs the bucket Job as a non-root user
+  template: rustfs.yaml
+  documentSelector:
+    path: kind
+    value: Job
+  asserts:
+  - equal:
+      path: spec.template.spec.securityContext
+      value:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+- it: drops privileges in RustFS and its bucket Job
+  template: rustfs.yaml
+  documentSelector:
+    path: spec.template.spec.serviceAccountName
+    value: custom-rustfs
+    matchMany: true
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[0].securityContext
+      value:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+- it: runs agentgateway as its image's non-root user
+  templates:
+  - atenet-router.yaml
+  - atenet-egress.yaml
+  documentSelector:
+    path: kind
+    value: Deployment
+    matchMany: true
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "agentgateway")].securityContext
+      value:
+        allowPrivilegeEscalation: false
+        runAsNonRoot: true
+        capabilities:
+          drop: [ALL]
 - it: runs the credential provider as its image's non-root user
   template: k8s-credential-provider.yaml
   documentSelector:
@@ -232,10 +274,6 @@ tests:
   templates:
   - k8s-credential-provider.yaml
   - rustfs.yaml
-  documentSelector:
-    path: kind
-    value: Deployment
-    matchMany: true
   capabilities:
     apiVersions:
     - security.openshift.io/v1
@@ -346,7 +384,7 @@ tests:
       content:
         protocol: TCP
         port: statusz
-- it: allows the named bucket initialization job to reach RustFS
+- it: allows the bucket initialization job to reach RustFS
   template: rustfs.yaml
   documentSelector:
     path: kind
@@ -360,7 +398,7 @@ tests:
       content:
         podSelector:
           matchLabels:
-            batch.kubernetes.io/job-name: custom-rustfs-bucket-init
+            app: rustfs-bucket-init
   - equal:
       path: spec.ingress[0].ports
       value:
