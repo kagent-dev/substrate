@@ -1,0 +1,114 @@
+# Copyright 2026 The Agent Substrate Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Installs Agent Substrate with a short ateapi --actor-workflow-deadline and
+# runs kagente2e/faults, which pauses atelet to check that the deadline ends a
+# hung workflow. The faults and the short deadline would break other suites,
+# so this lane has its own cluster. It runs on pull requests, on pushes to main
+# and release branches, nightly and on demand. GitHub runs the schedule only on
+# main; kagent-release-nightly.yaml runs this lane on each release branch.
+name: kagent-faults-e2e
+on:
+  pull_request:
+  push:
+    branches: [main, 'release-[0-9]+.[0-9]+']
+  schedule:
+  - cron: "47 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  faults-e2e:
+    name: faults-e2e (gvisor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      VERSION: helm-e2e
+      # Well under the minute kubelet takes to restart a paused atelet.
+      ACTOR_WORKFLOW_DEADLINE: 10s
+      E2E_FAULTS: "1"
+      E2E_ATENET_DATAPLANE: agentgateway
+      ARTIFACTS: ${{ github.workspace }}/_artifacts
+    steps:
+    - name: Checkout
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+    - name: Setup Go
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      with:
+        go-version-file: go.mod
+        cache: false
+    - name: Restore Go build cache
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/go/pkg/mod
+        key: e2e-go-${{ runner.os }}-${{ github.sha }}
+        restore-keys: e2e-go-${{ runner.os }}-
+    - name: Setup Helm
+      uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+    # install.sh enables micro-VMs, as helm-e2e does for both lanes.
+    - name: Cache micro-VM assets
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.cache/kubectl-ate/microvm-assets
+        key: kubectl-ate-microvm-assets-${{ hashFiles('manifests/ate-install/sandboxconfig-microvm.yaml.tmpl') }}
+    - name: Enable KVM
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+          | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+    - name: Create cluster
+      run: hack/create-kind-cluster.sh
+    - name: Label nodes with the installed version
+      run: kubectl label nodes --all "ate.dev/substrate-version=${VERSION}"
+    - name: Create install namespace
+      run: kubectl create namespace ate-system
+    - name: Install observability fixtures
+      run: |
+        kubectl apply -f manifests/ate-install/kind/otel-collector.yaml
+        kubectl apply -f manifests/ate-install/kind/prometheus.yaml
+    - name: Build chart images
+      run: |
+        for component in ateapi ate-idp-server atecontroller atelet podcertcontroller atenet objectstore-plugin credential-provider/kubernetes-secrets; do
+          KO_DOCKER_REPO="localhost:5001/kagent-dev/substrate/${component##*/}" \
+            ./hack/run-tool.sh ko build --bare --tags helm-e2e \
+              --platform linux/amd64 "./cmd/${component}"
+        done
+    - name: Install Agent Substrate with kubectl ate (short workflow deadline)
+      run: .github/scripts/helm-e2e/install.sh
+    - name: Run Kagent fault E2E tests
+      env:
+        E2E_JUNIT_FILE: ${{ github.workspace }}/_artifacts/kagent-faults.xml
+      run: hack/fork/run-e2e.sh kagente2e ./faults -v -args --no-color --preview=ALL
+    - name: Require every lane to have run tests
+      if: always()
+      run: |
+        go -C tools/junittool run . verify -manifest "${ARTIFACTS}/expected-junit.txt"
+    - name: Upload test results
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: test-results-kagent-faults-e2e
+        path: ${{ env.ARTIFACTS }}
+        if-no-files-found: error
+    - name: Dump diagnostics on failure
+      if: failure()
+      run: |
+        kubectl --context kind-kind get workerpool,pods -A -o wide || true
+        for p in $(kubectl --context kind-kind get pods -n ate-system -o name 2>/dev/null); do
+          echo "=== logs: ate-system/${p} ==="
+          kubectl --context kind-kind logs -n ate-system "$p" --all-containers --tail=300 || true
+        done
