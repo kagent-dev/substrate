@@ -1376,7 +1376,9 @@ func newWireCaptureWorkflow(t *testing.T, persistence store.Interface) (*ActorWo
 	t.Helper()
 
 	fake := &capturingAtelet{}
+	// --- Start Kagent ---
 	return &ActorWorkflow{gates: testGates, store: persistence, dialer: newNodeAteletDialer(t, fake), workflowDeadline: time.Minute}, fake
+	// --- End Kagent ---
 }
 
 // newNodeAteletDialer resolves node-1's atelet to an in-process fake. The

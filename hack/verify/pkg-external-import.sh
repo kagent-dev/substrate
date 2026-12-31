@@ -48,9 +48,11 @@ go ${go_version}
 require go.ate.dev/substrate v0.0.0
 
 replace go.ate.dev/substrate => ${ROOT}
+// --- Start Kagent ---
 
 // Consumers must mirror our replaces; Go ignores a dependency's.
 $(grep -E '^replace ' go.mod)
+// --- End Kagent ---
 EOF
 cp go.sum "${tmp}/go.sum"
 mkdir "${tmp}/public" "${tmp}/direct"

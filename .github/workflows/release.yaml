@@ -17,9 +17,11 @@
 # kubectl-ate binaries attached. A maintainer edits and publishes it; see
 # docs/dev/releasing.md.
 #
+# --- Start Kagent ---
 # agent-substrate/substrate and kagent-dev/substrate publish images and binaries
 # under their own repository. kagent-dev/substrate also publishes Helm charts.
 # Other forks create a draft without publishing artifacts.
+# --- End Kagent ---
 #
 # Run manually to publish images or draft a release for an existing tag.
 # A complete image set is left unchanged unless overwrite is set; an incomplete
@@ -50,12 +52,14 @@ permissions:
   contents: read
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
+# --- Start Kagent ---
 env:
   KO_DOCKER_REPO: ghcr.io/${{ github.repository }}
   ATE_PUBLISH_SOURCE_URL: https://github.com/${{ github.repository }}
 jobs:
   images:
     if: (github.repository == 'agent-substrate/substrate' || github.repository == 'kagent-dev/substrate') && !inputs.dry_run_images
+    # --- End Kagent ---
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -64,6 +68,9 @@ jobs:
     # Read by ate-setup publish release-images.
     env:
       VERSION: ${{ inputs.tag || github.ref_name }}
+      # --- Start Kagent ---
+      # Kagent sets KO_DOCKER_REPO for the whole workflow, from the repository.
+      # --- End Kagent ---
       KO_DEFAULTPLATFORMS: linux/amd64,linux/arm64
       # inputs.overwrite is empty on a tag push; this makes the value explicit.
       ATE_PUBLISH_OVERWRITE: ${{ inputs.overwrite == true }}
@@ -148,6 +155,7 @@ jobs:
             http = true
     - name: Publish images
       run: go run ./cmd/ate-setup publish release-images
+  # --- Start Kagent ---
   charts:
     needs: images
     if: github.repository == 'kagent-dev/substrate' && !inputs.dry_run_images
@@ -179,6 +187,7 @@ jobs:
           (needs.images.result == 'success' || needs.images.result == 'skipped') &&
           (needs.charts.result == 'success' || needs.charts.result == 'skipped') }}
     runs-on: ubuntu-latest
+    # --- End Kagent ---
     timeout-minutes: 30
     # Creating a release needs contents: write.
     permissions:
@@ -201,9 +210,11 @@ jobs:
         # These jobs can write packages or releases, so they restore no cache
         # that another workflow could have written.
         cache: false
+    # --- Start Kagent ---
     # Build before creating the draft so a build failure leaves no draft.
     - name: Build kubectl-ate
       if: github.repository == 'agent-substrate/substrate' || github.repository == 'kagent-dev/substrate'
+      # --- End Kagent ---
       env:
         VERSION: ${{ inputs.tag || github.ref_name }}
       run: go run ./cmd/ate-setup publish release-binaries --out bin/release
@@ -212,9 +223,11 @@ jobs:
         GH_TOKEN: ${{ github.token }}
         TAG: ${{ inputs.tag || github.ref_name }}
       run: hack/release/draft-release.sh "${TAG}"
+    # --- Start Kagent ---
     # Assets are replaced only while the release is a draft.
     - name: Attach kubectl-ate
       if: github.repository == 'agent-substrate/substrate' || github.repository == 'kagent-dev/substrate'
+      # --- End Kagent ---
       env:
         GH_TOKEN: ${{ github.token }}
         TAG: ${{ inputs.tag || github.ref_name }}

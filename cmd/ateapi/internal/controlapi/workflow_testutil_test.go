@@ -19,7 +19,9 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	// --- Start Kagent ---
 	"time"
+	// --- End Kagent ---
 
 	"github.com/google/uuid"
 	"go.ate.dev/substrate/api/ateapi/v1"
@@ -59,7 +61,9 @@ func newTestActorWorkflow(t *testing.T, st store.Interface, tmplAtespace, tmplNa
 	}); err != nil && !errors.Is(err, store.ErrAlreadyExists) {
 		t.Fatalf("create test ActorTemplate: %v", err)
 	}
+	// --- Start Kagent ---
 	return NewActorWorkflow(st, nil, nil, nil, "", nil, time.Minute, objectstoreplugintest.ControlClient(objectstoretest.New()), testGates)
+	// --- End Kagent ---
 }
 
 // newFinalizeWorkflow builds an ActorWorkflow over persistence with an
@@ -67,7 +71,9 @@ func newTestActorWorkflow(t *testing.T, st store.Interface, tmplAtespace, tmplNa
 // directly rather than going through newTestActorWorkflow.
 func newFinalizeWorkflow(persistence store.Interface) (*ActorWorkflow, *objectstoretest.Fake) {
 	objects := objectstoretest.New()
+	// --- Start Kagent ---
 	return &ActorWorkflow{gates: testGates, store: persistence, workflowDeadline: time.Minute, objectStorePlugin: objectstoreplugintest.ControlClient(objects)}, objects
+	// --- End Kagent ---
 }
 
 // newWireFinalizeWorkflow is newWireCaptureWorkflow with an in-memory object
@@ -339,7 +345,9 @@ func assignmentOf(actor *ateapi.Actor) *ateapi.ActorAssignment {
 // so a suspend stops right after its mark step and leaves the actor as that
 // step committed it.
 func newMarkOnlyWorkflow(st store.Interface) *ActorWorkflow {
+	// --- Start Kagent ---
 	return &ActorWorkflow{gates: testGates, store: st, dialer: newDanglingDialer(), workflowDeadline: time.Minute}
+	// --- End Kagent ---
 }
 
 // assertStoppedAtDial verifies a workflow built by newMarkOnlyWorkflow failed
@@ -408,23 +416,31 @@ func (s workerDeletedDuringReleaseStore) AcquireLease(ctx context.Context, _ str
 	return store.NewLease(ctx, func() {}), nil
 }
 
+// --- Start Kagent ---
 func (s workerDeletedDuringReleaseStore) UpdateActorAndRelease(ctx context.Context, actorRef resources.ActorRef, precondition store.Precondition, mutate func(*ateapi.Actor) error) (*ateapi.Actor, *ateapi.Worker, error) {
 	actor, err := s.Interface.GetActor(ctx, actorRef)
 	if err != nil {
 		return nil, nil, err
+		// --- End Kagent ---
 	}
 	workerName := actor.GetStatus().GetWorkerAssignment().GetWorker().GetName()
 	worker, err := s.Interface.GetWorker(ctx, workerName)
 	if err != nil {
+		// --- Start Kagent ---
 		return nil, nil, err
+		// --- End Kagent ---
 	}
 	assignment, err := s.Interface.GetWorkerAssignment(ctx, workerName, precondition.UID)
 	if err != nil {
+		// --- Start Kagent ---
 		return nil, nil, err
+		// --- End Kagent ---
 	}
 	dialer := NewAteletDialer(cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{byNode: nil}), "", "", "")
 	if err := NewWorkerWorkflow(noLeaseStore(s), dialer, testGates).releaseBoundActor(ctx, worker, assignment); err != nil {
+		// --- Start Kagent ---
 		return nil, nil, err
+		// --- End Kagent ---
 	}
 	return s.Interface.UpdateActorAndRelease(ctx, actorRef, precondition, mutate)
 }

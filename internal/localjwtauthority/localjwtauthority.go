@@ -299,6 +299,7 @@ func sign(payloadBytes []byte, signingKey crypto.PrivateKey, algorithm, keyID st
 		sigBytes = make([]byte, 2*32)
 		r.FillBytes(sigBytes[:32])
 		s.FillBytes(sigBytes[32:])
+	// --- Start Kagent ---
 	case "ES384":
 		ecdsaKey := signingKey.(*ecdsa.PrivateKey)
 		if ecdsaKey.Curve != elliptic.P384() {
@@ -312,6 +313,7 @@ func sign(payloadBytes []byte, signingKey crypto.PrivateKey, algorithm, keyID st
 		sigBytes = make([]byte, 2*48)
 		r.FillBytes(sigBytes[:48])
 		s.FillBytes(sigBytes[48:])
+	// --- End Kagent ---
 	default:
 		return "", fmt.Errorf("unimplemented algorithm %q", algorithm)
 	}
@@ -407,8 +409,10 @@ func Unmarshal(wireBytes []byte) (*ConcretePool, error) {
 const rsaKeyBits = 4096
 
 // GenerateAuthority generates a JWT signing key for algorithm, which must be
+// --- Start Kagent ---
 // RS256, ES256 or ES384. An empty id defaults to the Thumbprint of the public
 // key.
+// --- End Kagent ---
 func GenerateAuthority(algorithm, id string) (*Authority, error) {
 	var key crypto.Signer
 	var err error
@@ -417,10 +421,12 @@ func GenerateAuthority(algorithm, id string) (*Authority, error) {
 		key, err = rsa.GenerateKey(rand.Reader, rsaKeyBits)
 	case "ES256":
 		key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	// --- Start Kagent ---
 	case "ES384":
 		key, err = ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	default:
 		return nil, fmt.Errorf("unsupported algorithm %q, want RS256, ES256 or ES384", algorithm)
+		// --- End Kagent ---
 	}
 	if err != nil {
 		return nil, fmt.Errorf("while generating key: %w", err)

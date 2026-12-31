@@ -83,7 +83,9 @@ func TestThumbprint(t *testing.T) {
 }
 
 func TestThumbprintRejectsUnsupportedKeys(t *testing.T) {
+	// --- Start Kagent ---
 	p521, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	// --- End Kagent ---
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +93,9 @@ func TestThumbprintRejectsUnsupportedKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// --- Start Kagent ---
 	for _, pub := range []any{&p521.PublicKey, edPub} {
+		// --- End Kagent ---
 		if got, err := Thumbprint(pub); err == nil {
 			t.Errorf("Thumbprint(%T) = %q, want error", pub, got)
 		}

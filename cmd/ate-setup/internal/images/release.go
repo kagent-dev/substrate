@@ -33,8 +33,10 @@ import (
 // lets the repository's workflows push later versions with their GITHUB_TOKEN.
 const SourceLabel = "org.opencontainers.image.source"
 
+// --- Start Kagent ---
 // SourceURL is the default source repository for release images. Forks override
 // it with --source-url so ghcr.io links their packages to their own repository.
+// --- End Kagent ---
 const SourceURL = "https://github.com/agent-substrate/substrate"
 
 // RevisionLabel is the OCI image label naming the commit an image was built

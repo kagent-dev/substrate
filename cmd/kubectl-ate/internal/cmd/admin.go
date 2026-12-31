@@ -304,8 +304,10 @@ func parseCAKeyType(keyType string) (localca.KeyType, error) {
 	switch keyType {
 	case "ECDSAP256":
 		return localca.KeyTypeECDSAP256, nil
+	// --- Start Kagent ---
 	case "ECDSAP384":
 		return localca.KeyTypeECDSAP384, nil
+	// --- End Kagent ---
 	case "ED25519":
 		return localca.KeyTypeED25519, nil
 	default:
@@ -351,11 +353,15 @@ func init() {
 	makeCaPoolCmd.Flags().StringVar(&makeCaPoolIDFlag, "ca-id", "", "ID of the initial CA in the pool")
 	makeCaPoolCmd.Flags().StringVar(&poolSecretNamespaceFlag, "secret-namespace", "default", "namespace of the pool secret")
 	makeCaPoolCmd.Flags().StringVar(&poolSecretNameFlag, "name", "", "name of the pool secret")
+	// --- Start Kagent ---
 	makeCaPoolCmd.Flags().StringVar(&makeCaPoolKeyTypeFlag, "key-type", "ECDSAP384", "CA key type: ECDSAP384, ECDSAP256 or ED25519. ECDSA is more broadly accepted by external relying parties than ED25519")
+	// --- End Kagent ---
 	makeCaPoolCmd.Flags().DurationVar(&makeCaPoolValidityFlag, "validity", 365*24*time.Hour, "how long the CA certificate is valid for")
 	adminCmd.AddCommand(makeCaPoolCmd)
 
+	// --- Start Kagent ---
 	makeJwtPoolCmd.Flags().StringVar(&jwtAlgFlag, "alg", "ES384", "signing algorithm of the initial key: ES384, ES256 or RS256 (4096-bit RSA)")
+	// --- End Kagent ---
 	makeJwtPoolCmd.Flags().StringVar(&jwtKeyIDFlag, "key-id", "", "ID of the initial JWT signing key in the pool (defaults to the base64url SHA-256 of the key's PKIX encoding)")
 	makeJwtPoolCmd.Flags().StringVar(&poolSecretNamespaceFlag, "secret-namespace", "default", "namespace of the pool secret")
 	makeJwtPoolCmd.Flags().StringVar(&poolSecretNameFlag, "name", "", "name of the pool secret")
@@ -365,7 +371,9 @@ func init() {
 	listJwtKeysCmd.Flags().StringVar(&poolSecretNameFlag, "name", "", "name of the pool secret")
 	adminCmd.AddCommand(listJwtKeysCmd)
 
+	// --- Start Kagent ---
 	addJwtKeyCmd.Flags().StringVar(&jwtAlgFlag, "alg", "ES384", "signing algorithm of the new key: ES384, ES256 or RS256 (4096-bit RSA)")
+	// --- End Kagent ---
 	addJwtKeyCmd.Flags().StringVar(&jwtKeyIDFlag, "key-id", "", "ID of the new key (defaults to the base64url SHA-256 of the key's PKIX encoding)")
 	addJwtKeyCmd.Flags().StringVar(&poolSecretNamespaceFlag, "secret-namespace", "default", "namespace of the pool secret")
 	addJwtKeyCmd.Flags().StringVar(&poolSecretNameFlag, "name", "", "name of the pool secret")

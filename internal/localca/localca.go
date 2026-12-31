@@ -320,7 +320,9 @@ type KeyType int
 const (
 	KeyTypeED25519 KeyType = iota
 	KeyTypeECDSAP256
+	// --- Start Kagent ---
 	KeyTypeECDSAP384
+	// --- End Kagent ---
 )
 
 // GenerateCA creates a self-signed CA with its own freshly generated key.
@@ -337,6 +339,7 @@ func GenerateCA(id string, keyType KeyType, validity time.Duration) (*CA, error)
 		rootPubKey = pubKey
 	case KeyTypeECDSAP256:
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		// --- Start Kagent ---
 		if err != nil {
 			return nil, fmt.Errorf("while generating root key: %w", err)
 		}
@@ -344,6 +347,7 @@ func GenerateCA(id string, keyType KeyType, validity time.Duration) (*CA, error)
 		rootPubKey = &key.PublicKey
 	case KeyTypeECDSAP384:
 		key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+		// --- End Kagent ---
 		if err != nil {
 			return nil, fmt.Errorf("while generating root key: %w", err)
 		}

@@ -1028,11 +1028,13 @@ func TestRenderAgentgatewayStaticMTLS(t *testing.T) {
 				t.Fatalf("rendering static-mtls AgentGateway manifests: %v", err)
 			}
 			cm := agentgatewayRouterConfig(t, manifest)
+			// --- Start Kagent ---
 			for _, headerMap := range []string{"source.connectHeaders", "request.headers"} {
 				if !strings.Contains(cm.Data["config.yaml"], "size("+headerMap+".raw()['ate-target-actor']) != 1") {
 					t.Errorf("router config does not reject duplicate actor headers in %s", headerMap)
 				}
 			}
+			// --- End Kagent ---
 			var gateway map[string]interface{}
 			if err := yaml.Unmarshal([]byte(cm.Data["config.yaml"]), &gateway); err != nil {
 				t.Fatalf("parsing rendered AgentGateway config: %v", err)

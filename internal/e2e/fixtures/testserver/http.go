@@ -24,7 +24,9 @@ import (
 	"log"
 	"net"
 	"net/http"
+	// --- Start Kagent ---
 	"os"
+	// --- End Kagent ---
 	"strings"
 	"sync/atomic"
 	"time"
@@ -79,7 +81,9 @@ const defaultDialTimeout = 3 * time.Second
 // The /fetch handler for e2e tests that need test requests with bodies.
 // /dial reports whether this pod can open a TCP connection to an address; see
 // dial. POST /token is a fake RFC 8693 token endpoint; see exchangeToken.
+// --- Start Kagent ---
 func newHTTPHandler(body, authorizationFile string) http.Handler {
+	// --- End Kagent ---
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -87,9 +91,11 @@ func newHTTPHandler(body, authorizationFile string) http.Handler {
 			_, _ = io.WriteString(w, body)
 		}
 	})
+	// --- Start Kagent ---
 	if authorizationFile != "" {
 		mux.HandleFunc("/credential", credentialHandler(authorizationFile))
 	}
+	// --- End Kagent ---
 	mux.HandleFunc("/echoheaders", func(w http.ResponseWriter, r *http.Request) {
 		echoed := echoedHeaders{Headers: make(map[string]string, len(r.Header))}
 		for name, values := range r.Header {
@@ -302,7 +308,9 @@ func dial(w http.ResponseWriter, r *http.Request) {
 
 func newHTTPCmd() *cobra.Command {
 	var (
+		// --- Start Kagent ---
 		authorizationFile string
+		// --- End Kagent ---
 		listenAddress     string
 		certFile          string
 		keyFile           string
@@ -315,7 +323,9 @@ func newHTTPCmd() *cobra.Command {
 		Short: "Serve an HTTP/1.1 origin answering /healthz, /echoheaders, POST /fetch, POST /token, /dial and /clientcert, and with --accept-connect any CONNECT.",
 		Args:  cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
+			// --- Start Kagent ---
 			handler := newHTTPHandler(body, authorizationFile)
+			// --- End Kagent ---
 			if acceptConnect {
 				handler = acceptingConnect(handler)
 			}
@@ -338,11 +348,14 @@ func newHTTPCmd() *cobra.Command {
 	cmd.Flags().StringVar(&listenAddress, "listen", ":8080", "Address the origin serves cleartext HTTP on.")
 	cmd.Flags().StringVar(&certFile, "tls-cert", "", "PEM certificate file; with --tls-key, also serves HTTPS on :8443.")
 	cmd.Flags().StringVar(&keyFile, "tls-key", "", "PEM private key file; with --tls-cert, also serves HTTPS on :8443.")
+	// --- Start Kagent ---
 	cmd.Flags().StringVar(&authorizationFile, "authorization-file", "", "Enable /credential, requiring a Bearer token matching this file.")
+	// --- End Kagent ---
 	cmd.Flags().StringVar(&body, "body", "", "Response body for /healthz.")
 	cmd.Flags().BoolVar(&requestClientCert, "request-client-cert", false, "Ask HTTPS clients for a certificate, without verifying it, for /clientcert to report.")
 	cmd.Flags().BoolVar(&acceptConnect, "accept-connect", false, "Answer CONNECT requests 200, as a forward proxy would, without relaying anything.")
 	return cmd
+	// --- Start Kagent ---
 }
 
 func credentialHandler(path string) http.HandlerFunc {
@@ -358,4 +371,5 @@ func credentialHandler(path string) http.HandlerFunc {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
+	// --- End Kagent ---
 }

@@ -18,7 +18,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.ate.dev/substrate/cmd/ate-setup/internal/config"
+	// --- Start Kagent ---
 	"go.ate.dev/substrate/cmd/ate-setup/internal/images"
+	// --- End Kagent ---
 	"go.ate.dev/substrate/cmd/ate-setup/internal/steps"
 )
 
@@ -68,10 +70,12 @@ built unless --overwrite is set. After pushing, every image is checked for
 every platform, and a missing one fails the command.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
+		// --- Start Kagent ---
 		opts := steps.PublishReleaseOptions{
 			Overwrite: env.Cfg.Resolved().Bool("publish.overwrite"),
 			SourceURL: env.Cfg.Resolved().String("publish.sourceURL"),
 		}
+		// --- End Kagent ---
 		return env.PublishReleaseImages(cmd.Context(), cmd.OutOrStdout(), opts)
 	},
 }
@@ -113,12 +117,14 @@ func init() {
 		Kind: config.KindBool, Default: "false",
 		Commands: []string{publishReleaseImagesPath},
 		Usage:    "Rebuild and replace images the registry already holds for the tag",
+		// --- Start Kagent ---
 	})
 	config.RegisterCommand(config.Setting{
 		Key: "publish.sourceURL", Env: "ATE_PUBLISH_SOURCE_URL", Flag: "source-url",
 		Kind: config.KindString, Default: images.SourceURL,
 		Commands: []string{publishReleaseImagesPath},
 		Usage:    "Source repository URL recorded in the release images' OCI labels",
+		// --- End Kagent ---
 	})
 	config.BindCommandFlags(publishReleaseImagesPath, publishReleaseImagesCmd.Flags())
 }

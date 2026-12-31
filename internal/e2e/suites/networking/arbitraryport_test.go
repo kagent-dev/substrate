@@ -137,6 +137,7 @@ func TestActorArbitraryPortAccess(t *testing.T) {
 	})
 
 	t.Run("duplicate actor header rejected on CONNECT", func(t *testing.T) {
+		// --- Start Kagent ---
 		for _, secondActor := range []string{actorRef.String(), "untrusted/actor"} {
 			t.Run(secondActor, func(t *testing.T) {
 				headers := http.Header{
@@ -161,6 +162,7 @@ func TestActorArbitraryPortAccess(t *testing.T) {
 					t.Fatalf("request through CONNECT with duplicate actor headers returned %d, want 404; body: %s", resp.StatusCode, body)
 				}
 			})
+			// --- End Kagent ---
 		}
 	})
 }

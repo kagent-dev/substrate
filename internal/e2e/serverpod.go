@@ -113,8 +113,10 @@ func ServiceDNSTLS(spec ServerPod) ServerPod {
 		Name: "servicedns",
 		VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{
 			Sources: []corev1.VolumeProjection{{PodCertificate: &corev1.PodCertificateProjection{
-				SignerName:           "servicedns.podcert.ate.dev/identity",
-				KeyType:              "ECDSAP384",
+				SignerName: "servicedns.podcert.ate.dev/identity",
+				// --- Start Kagent ---
+				KeyType: "ECDSAP384",
+				// --- End Kagent ---
 				CredentialBundlePath: path.Base(serviceDNSBundle),
 			}}},
 		}},

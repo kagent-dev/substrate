@@ -392,14 +392,18 @@ spec:
           sources:
           - podCertificate:
               signerName: servicedns.podcert.ate.dev/identity
+              # --- Start Kagent ---
               keyType: ECDSAP384
+              # --- End Kagent ---
               credentialBundlePath: credential-bundle.pem
       - name: "podidentity"
         projected:
           sources:
           - podCertificate:
               signerName: podidentity.podcert.ate.dev/identity
+              # --- Start Kagent ---
               keyType: ECDSAP384
+              # --- End Kagent ---
               credentialBundlePath: credential-bundle.pem
           - clusterTrustBundle:
               signerName: podidentity.podcert.ate.dev/identity

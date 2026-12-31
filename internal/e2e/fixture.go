@@ -200,6 +200,7 @@ func DeploySubstrateFixture(t *testing.T, ctx context.Context, clients *Clients,
 			}
 		}
 	}
+	// --- Start Kagent ---
 	t.Cleanup(func() {
 		// Remove workers before the namespace so its controller does not wait
 		// on their one-hour termination grace estimate after the Pods exit.
@@ -210,6 +211,7 @@ func DeploySubstrateFixture(t *testing.T, ctx context.Context, clients *Clients,
 		}
 		RunCmd(t, "kubectl", delArgs...)
 	})
+	// --- End Kagent ---
 
 	if _, err := clients.SubstrateAPI.CreateAtespace(ctx, &ateapi.CreateAtespaceRequest{Atespace: &ateapi.Atespace{Metadata: &ateapi.ResourceMetadata{Name: atespace}}}); err != nil && status.Code(err) != codes.AlreadyExists {
 		t.Fatalf("failed to create atespace %q: %v", atespace, err)

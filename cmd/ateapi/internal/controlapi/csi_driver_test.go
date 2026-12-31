@@ -22,7 +22,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	// --- Start Kagent ---
 	"time"
+	// --- End Kagent ---
 
 	csipb "github.com/container-storage-interface/spec/lib/go/csi"
 	"go.ate.dev/substrate/api/ateapi/v1"
@@ -200,7 +202,9 @@ func TestRPCServiceGetPlugin(t *testing.T) {
 		}
 		staticPlugin := volume.NewMockVolumePlugin()
 		plugins := map[string]volume.VolumePluginControlPlane{"nfs.csi.k8s.io": staticPlugin}
+		// --- Start Kagent ---
 		svc, _ := NewRPCService(nil, nil, nil, nil, "", time.Minute, plugins, nil, "", nil, nil, "", preview.NewForTest(t))
+		// --- End Kagent ---
 		svc.impl = &faultyServiceStore{err: errors.New("unexpected store call")}
 		delete(plugins, "nfs.csi.k8s.io")
 		got, release, err := svc.GetPlugin(ctx, "nfs.csi.k8s.io")
@@ -213,7 +217,9 @@ func TestRPCServiceGetPlugin(t *testing.T) {
 	t.Run("postgres lookup, no-op update reuse, failed dial preserves plugin, swap, and delete", func(t *testing.T) {
 		const cfgName, driverName = "csi-nfs", "nfs.csi.k8s.io"
 		ep1, ep2 := startTestCSIServer(t, driverName, "vol-ep1", nil), startTestCSIServer(t, driverName, "vol-ep2", nil)
+		// --- Start Kagent ---
 		rpcSvc, _ := NewRPCService(st, nil, nil, nil, "", time.Minute, nil, nil, "", nil, nil, "", preview.NewForTest(t))
+		// --- End Kagent ---
 		svc := cleanupCSIPlugins(t, rpcSvc)
 		v1 := mustCreateDriver(t, st, cfgName, driverName, ep1)
 		p1 := mustGetCSIPlugin(t, svc, driverName, "vol-ep1")
@@ -247,7 +253,9 @@ func TestRPCServiceGetPlugin(t *testing.T) {
 	t.Run("in-flight lease stays open across config update and delete until released", func(t *testing.T) {
 		const cfgName, driverName = "csi-lease", "lease.csi.k8s.io"
 		ep1, ep2 := startTestCSIServer(t, driverName, "vol-lease-1", nil), startTestCSIServer(t, driverName, "vol-lease-2", nil)
+		// --- Start Kagent ---
 		rpcSvc, _ := NewRPCService(st, nil, nil, nil, "", time.Minute, nil, nil, "", nil, nil, "", preview.NewForTest(t))
+		// --- End Kagent ---
 		svc := cleanupCSIPlugins(t, rpcSvc)
 		v1 := mustCreateDriver(t, st, cfgName, driverName, ep1)
 
@@ -282,7 +290,9 @@ func TestRPCServiceGetPlugin(t *testing.T) {
 
 	t.Run("missing config and nil store return error", func(t *testing.T) {
 		const driverName = "pd.csi.storage.gke.io"
+		// --- Start Kagent ---
 		rpcSvc, _ := NewRPCService(st, nil, nil, nil, "", time.Minute, nil, nil, "", nil, nil, "", preview.NewForTest(t))
+		// --- End Kagent ---
 		svc := cleanupCSIPlugins(t, rpcSvc)
 		mustFailGetPlugin(t, svc, driverName, nil, "not found")
 		nilImplSvc := cleanupCSIPlugins(t, &RPCService{})
@@ -314,7 +324,9 @@ func TestRPCServiceGetPlugin(t *testing.T) {
 			var once sync.Once
 			ep1 := startTestCSIServer(t, driver, "vol-v1", func() { once.Do(func() { close(enteredEp1); <-releaseEp1 }) })
 			ep2 := startTestCSIServer(t, driver, "vol-v2", nil)
+			// --- Start Kagent ---
 			rpcSvc, _ := NewRPCService(st, nil, nil, nil, "", time.Minute, nil, nil, "", nil, nil, "", preview.NewForTest(t))
+			// --- End Kagent ---
 			svc := cleanupCSIPlugins(t, rpcSvc)
 			created := mustCreateDriver(t, st, cfgName, driver, ep1)
 			var gotPlugin volume.VolumePluginControlPlane

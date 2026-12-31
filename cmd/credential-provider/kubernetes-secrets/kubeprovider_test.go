@@ -16,7 +16,9 @@ package main
 
 import (
 	"context"
+	// --- Start Kagent ---
 	"errors"
+	// --- End Kagent ---
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,14 +30,18 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	// --- Start Kagent ---
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	// --- End Kagent ---
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
+	// --- Start Kagent ---
 	k8stesting "k8s.io/client-go/testing"
+	// --- End Kagent ---
 	"sigs.k8s.io/yaml"
 
 	"google.golang.org/grpc/codes"
@@ -86,8 +92,10 @@ func TestParseURI(t *testing.T) {
 		{name: "percent-encoded separator", uri: "ate-secret://k8s.io/default/ns1/example-api/tok%2Fen", wantErr: true},
 		{name: "percent-encoding of any kind", uri: "ate-secret://k8s.io/default/ns1/example-api/tok%2Den", wantErr: true},
 		{name: "space in path", uri: "ate-secret://k8s.io/default/ns1/example-api/tok en", wantErr: true},
+		// --- Start Kagent ---
 		{name: "empty namespace", uri: "ate-secret://k8s.io/default//api/token", wantErr: true},
 		{name: "invalid namespace", uri: "ate-secret://k8s.io/default/NS/api/token", wantErr: true},
+		// --- End Kagent ---
 		{name: "unparseable", uri: "://://", wantErr: true},
 	}
 	for _, tc := range tests {
@@ -191,12 +199,14 @@ func TestFetchSecretAuthorization(t *testing.T) {
 			wantCode:      codes.PermissionDenied,
 		},
 		{
+			// --- Start Kagent ---
 			name:          "worker identity",
 			actorSpiffeID: "spiffe://substrate-actor.local/worker-for-actor/team-a/my-actor",
 			uri:           "ate-secret://k8s.io/default/ns1/example-api/token",
 			wantCode:      codes.PermissionDenied,
 		},
 		{
+			// --- End Kagent ---
 			name:          "garbage identity",
 			actorSpiffeID: "not-a-spiffe-uri",
 			uri:           "ate-secret://k8s.io/default/ns1/example-api/token",
@@ -205,6 +215,7 @@ func TestFetchSecretAuthorization(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			// --- Start Kagent ---
 			client := fake.NewSimpleClientset(secret)
 			srv := NewServer(client, authz, 0)
 			resp, err := srv.FetchSecret(context.Background(), &credprovider.FetchSecretRequest{Uri: tc.uri, ActorSpiffeId: tc.actorSpiffeID})
@@ -212,6 +223,7 @@ func TestFetchSecretAuthorization(t *testing.T) {
 				if len(client.Actions()) != 0 {
 					t.Fatal("denied request reached Kubernetes")
 				}
+				// --- End Kagent ---
 				if status.Code(err) != tc.wantCode {
 					t.Fatalf("code = %v, want %v (err=%v)", status.Code(err), tc.wantCode, err)
 				}
@@ -226,6 +238,7 @@ func TestFetchSecretAuthorization(t *testing.T) {
 		})
 	}
 
+	// --- Start Kagent ---
 	// A missing authorizer must fail closed.
 	t.Run("nil authorizer denies", func(t *testing.T) {
 		srv := NewServer(fake.NewSimpleClientset(secret), nil, 0)
@@ -234,6 +247,7 @@ func TestFetchSecretAuthorization(t *testing.T) {
 			ActorSpiffeId: teamAURI,
 		}); status.Code(err) != codes.PermissionDenied {
 			t.Fatalf("nil authorizer should deny, got %v", err)
+			// --- End Kagent ---
 		}
 	})
 }
@@ -245,6 +259,7 @@ func TestFetchSecret(t *testing.T) {
 			"token": []byte("s3cr3t"),
 		},
 	}
+	// --- Start Kagent ---
 	multiKey := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "multi", Namespace: "ns1"},
 		Data: map[string][]byte{
@@ -253,6 +268,7 @@ func TestFetchSecret(t *testing.T) {
 		},
 	}
 
+	// --- End Kagent ---
 	tests := []struct {
 		name     string
 		uri      string
@@ -265,6 +281,7 @@ func TestFetchSecret(t *testing.T) {
 			want: "s3cr3t",
 		},
 		{
+			// --- Start Kagent ---
 			name:     "key required",
 			uri:      "ate-secret://k8s.io/default/ns1/example-api",
 			wantCode: codes.InvalidArgument,
@@ -275,14 +292,17 @@ func TestFetchSecret(t *testing.T) {
 			wantCode: codes.InvalidArgument,
 		},
 		{
+			// --- End Kagent ---
 			name:     "missing key",
 			uri:      "ate-secret://k8s.io/default/ns1/example-api/nope",
 			wantCode: codes.NotFound,
 		},
 		{
+			// --- Start Kagent ---
 			name:     "secret not found",
 			uri:      "ate-secret://k8s.io/default/ns1/absent/token",
 			wantCode: codes.PermissionDenied,
+			// --- End Kagent ---
 		},
 		{
 			name:     "remote form rejected",
@@ -297,9 +317,11 @@ func TestFetchSecret(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			// --- Start Kagent ---
 			client := fake.NewSimpleClientset(secret, multiKey)
 			srv := NewServer(client, &NamespaceAuthorizer{allowed: map[string]map[string][]grant{"team-a": {"ns1": {{}}}}}, 0)
 			resp, err := srv.FetchSecret(context.Background(), &credprovider.FetchSecretRequest{Uri: tc.uri, ActorSpiffeId: "spiffe://substrate-actor.local/actor/team-a/my-actor"})
+			// --- End Kagent ---
 			if tc.wantCode != codes.OK {
 				if status.Code(err) != tc.wantCode {
 					t.Fatalf("FetchSecret(%q) code = %v, want %v (err=%v)", tc.uri, status.Code(err), tc.wantCode, err)
@@ -316,6 +338,7 @@ func TestFetchSecret(t *testing.T) {
 	}
 }
 
+// --- Start Kagent ---
 func TestLoadNamespaceAuthorizer(t *testing.T) {
 	for _, tc := range []struct {
 		name, policy string
@@ -393,6 +416,7 @@ func TestFetchSecretObservesRotation(t *testing.T) {
 	}
 }
 
+// --- End Kagent ---
 // Fetches of one Secret within the TTL share a single read, whichever key they
 // ask for. Authorization still runs on a cached Secret, a failed read is not
 // cached, and an expired entry is read again.
@@ -538,7 +562,9 @@ func TestFetchSecretCollapsesConcurrentReads(t *testing.T) {
 			}),
 			gate: make(chan struct{}),
 		}
+		// --- Start Kagent ---
 		srv := NewServer(client, &NamespaceAuthorizer{allowed: map[string]map[string][]grant{"team-a": {"ns1": {{}}}}}, 0)
+		// --- End Kagent ---
 
 		const callers = 8
 		var wg sync.WaitGroup
@@ -546,8 +572,10 @@ func TestFetchSecretCollapsesConcurrentReads(t *testing.T) {
 		for range callers {
 			wg.Go(func() {
 				_, err := srv.FetchSecret(context.Background(), &credprovider.FetchSecretRequest{
+					// --- Start Kagent ---
 					Uri:           "ate-secret://k8s.io/default/ns1/example-api/token",
 					ActorSpiffeId: "spiffe://substrate-actor.local/actor/team-a/my-actor",
+					// --- End Kagent ---
 				})
 				errs <- err
 			})
@@ -965,7 +993,9 @@ func TestFetchSecretLabelGrantHidesExistence(t *testing.T) {
 
 // Once authorization is enforced, a missing Secret must look the same as one
 // that fails the label check: PermissionDenied either way, even for a grant
+// --- Start Kagent ---
 // that is not narrowed by label.
+// --- End Kagent ---
 func TestFetchSecretMissingSecretIsPermissionDeniedWhenEnforced(t *testing.T) {
 	authz, err := newNamespaceAuthorizer(namespacePolicyFile{Policies: []atespaceNamespacePolicy{
 		{Atespace: "team-a", AllowedNamespaces: []string{"ns1"}},

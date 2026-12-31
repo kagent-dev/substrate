@@ -75,7 +75,9 @@ func TestCrashActorReportedByWorker(t *testing.T) {
 				worker = "uid"
 			}
 
+			// --- Start Kagent ---
 			w := newMarkOnlyWorkflow(st)
+			// --- End Kagent ---
 			got, err := w.CrashActorReportedByWorker(ctx, actorRef, uid, worker, "cloud-hypervisor exited")
 			if code := apierror.Code(err); code != tc.wantCode {
 				t.Fatalf("code = %v (err %v), want %v", code, err, tc.wantCode)

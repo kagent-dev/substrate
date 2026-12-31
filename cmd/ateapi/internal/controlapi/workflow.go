@@ -106,21 +106,25 @@ func logActorState(ctx context.Context, actor *ateapi.Actor, opName, state strin
 // each exported method begins with preview.ContextWithOptIn: the request was
 // already validated, and what the workflow writes is the system's own state.
 type ActorWorkflow struct {
-	store                   actorWorkflowStore
-	workerCache             *workercache.Cache
-	scheduler               scheduling.Scheduler
-	dialer                  *AteletDialer
-	instruments             *Instruments
-	egressGatewayAddress    string
-	pluginRegistry          VolumePluginRegistry
-	workflowDeadline        time.Duration
+	store                actorWorkflowStore
+	workerCache          *workercache.Cache
+	scheduler            scheduling.Scheduler
+	dialer               *AteletDialer
+	instruments          *Instruments
+	egressGatewayAddress string
+	pluginRegistry       VolumePluginRegistry
+	// --- Start Kagent ---
+	workflowDeadline time.Duration
+	// --- End Kagent ---
 	objectStorePlugin       objectstore.ControlProviderClient
 	clusterSnapshotLocation string
 	gates                   *preview.Gates
 }
 
+// --- Start Kagent ---
 // NewActorWorkflow creates a new ActorWorkflow. workflowDeadline bounds
 // each Resume/Suspend workflow end-to-end; instruments may be nil.
+// --- End Kagent ---
 //
 // objectStorePlugin may be nil, which leaves external snapshots in place instead
 // of copying and releasing them. Only tests that never reach those steps pass
@@ -132,7 +136,9 @@ func NewActorWorkflow(
 	instruments *Instruments,
 	egressGatewayAddress string,
 	pluginRegistry VolumePluginRegistry,
+	// --- Start Kagent ---
 	workflowDeadline time.Duration,
+	// --- End Kagent ---
 	objectStorePlugin objectstore.ControlProviderClient,
 	gates *preview.Gates,
 ) *ActorWorkflow {
@@ -144,9 +150,11 @@ func NewActorWorkflow(
 		instruments:          instruments,
 		egressGatewayAddress: egressGatewayAddress,
 		pluginRegistry:       pluginRegistry,
-		workflowDeadline:     workflowDeadline,
-		objectStorePlugin:    objectStorePlugin,
-		gates:                gates,
+		// --- Start Kagent ---
+		workflowDeadline: workflowDeadline,
+		// --- End Kagent ---
+		objectStorePlugin: objectStorePlugin,
+		gates:             gates,
 	}
 }
 
@@ -180,7 +188,9 @@ type actorWorkflowStore interface {
 	GetWorker(ctx context.Context, name string) (*ateapi.Worker, error)
 	UpdateWorker(ctx context.Context, name string, precondition store.Precondition, mutate func(toUpdate *ateapi.Worker) error) (*ateapi.Worker, error)
 	BindActorToWorker(ctx context.Context, workerName string, assignment *ateapi.ActorAssignment, admit func(*ateapi.Worker) error, actorRef resources.ActorRef, precondition store.Precondition, mutate func(toUpdate *ateapi.Actor) error) (*ateapi.Actor, error)
+	// --- Start Kagent ---
 	UpdateActorAndRelease(ctx context.Context, actorRef resources.ActorRef, precondition store.Precondition, mutate func(toUpdate *ateapi.Actor) error) (*ateapi.Actor, *ateapi.Worker, error)
+	// --- End Kagent ---
 	GetWorkerAssignment(ctx context.Context, workerName, actorUID string) (*ateapi.ActorAssignment, error)
 	// Read from the records rather than the Worker's status: only the service
 	// layer attaches assignments on read, and this workflow holds the store.
@@ -237,7 +247,9 @@ type workerWorkflowStore interface {
 	MarkWorkerForDeletion(ctx context.Context, name string, precondition store.Precondition, mutate func(toUpdate *ateapi.Worker) error) (*ateapi.Worker, error)
 	DeleteWorker(ctx context.Context, name string, precondition store.Precondition) (*ateapi.Worker, error)
 	ListWorkerAssignments(ctx context.Context, workerName string, opts store.ListOptions) (store.ListResponse[*ateapi.ActorAssignment], error)
+	// --- Start Kagent ---
 	UpdateActorAndRelease(ctx context.Context, actorRef resources.ActorRef, precondition store.Precondition, mutate func(toUpdate *ateapi.Actor) error) (*ateapi.Actor, *ateapi.Worker, error)
+	// --- End Kagent ---
 	GetExternalVolume(ctx context.Context, volumeRef resources.ExternalVolumeRef) (*ateapi.ExternalVolume, error)
 	GetActor(ctx context.Context, actorRef resources.ActorRef) (*ateapi.Actor, error)
 	UpdateActor(ctx context.Context, actorRef resources.ActorRef, precondition store.Precondition, mutate func(toUpdate *ateapi.Actor) error) (*ateapi.Actor, error)
@@ -271,6 +283,7 @@ func actorLeaseKey(actorRef resources.ActorRef) string {
 }
 
 func (w *ActorWorkflow) acquireActorLease(ctx context.Context, actorRef resources.ActorRef) (context.Context, *store.Lease, error) {
+	// --- Start Kagent ---
 	workflowCtx, cancel := context.WithTimeout(ctx, w.workflowDeadline)
 	leaseCtx, lease, err := acquireLease(workflowCtx, w.store, actorLeaseKey(actorRef), "actor")
 	if err != nil {
@@ -279,6 +292,7 @@ func (w *ActorWorkflow) acquireActorLease(ctx context.Context, actorRef resource
 	}
 	context.AfterFunc(lease.Context(), cancel)
 	return leaseCtx, lease, nil
+	// --- End Kagent ---
 }
 
 func acquireTagLease(ctx context.Context, holder leaseHolder, tagRef resources.TagRef) (context.Context, *store.Lease, error) {

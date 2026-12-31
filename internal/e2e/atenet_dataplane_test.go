@@ -19,6 +19,7 @@ import (
 	"testing"
 )
 
+// --- Start Kagent ---
 func TestAgentGatewayParkingCapacityResponse(t *testing.T) {
 	t.Setenv(AtenetDataplaneEnv, "agentgateway")
 	dataplane := CurrentAtenetDataplane()
@@ -43,6 +44,7 @@ func TestAgentGatewayParkingCapacityResponse(t *testing.T) {
 	}
 }
 
+// --- End Kagent ---
 func TestAtenetDataplaneEgressPolicyDenial(t *testing.T) {
 	t.Run("envoy", func(t *testing.T) {
 		t.Setenv(AtenetDataplaneEnv, "")

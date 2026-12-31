@@ -48,7 +48,9 @@ func TestAccessPolicy_GlobalAndAtespaceGovernance(t *testing.T) {
 	}
 	persistence.SetPolicyManager(policyManager)
 
+	// --- Start Kagent ---
 	svc, _ := NewRPCService(persistence, nil, nil, nil, "", 0, nil, nil, "", nil, nil, "", testGates)
+	// --- End Kagent ---
 	interceptor := authz.UnaryServerInterceptor(authorizer)
 
 	userCtx := func(id string) context.Context {

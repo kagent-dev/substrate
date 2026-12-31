@@ -222,7 +222,9 @@ func (s *ServiceImpl) BindActorToWorker(ctx context.Context, workerName string, 
 	return s.store.BindActorToWorker(ctx, workerName, assignment, admit, actorRef, precondition, s.validatedActorMutation(ctx, mutate))
 }
 
+// --- Start Kagent ---
 func (s *ServiceImpl) UpdateActorAndRelease(ctx context.Context, actorRef resources.ActorRef, precondition store.Precondition, mutate func(*ateapi.Actor) error) (*ateapi.Actor, *ateapi.Worker, error) {
+	// --- End Kagent ---
 	return s.store.UpdateActorAndRelease(ctx, actorRef, precondition, s.validatedActorMutation(ctx, mutate))
 }
 

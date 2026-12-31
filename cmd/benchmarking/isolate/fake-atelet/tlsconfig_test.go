@@ -71,12 +71,14 @@ func TestServerTLSConfigReloadsCACertsWithoutRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetConfigForClient() first call error = %v", err)
 	}
+	// --- Start Kagent ---
 	// Replace the bundle like a projected-volume rotation, independent of mtime.
 	rotatedPath := path + ".rotated"
 	if err := os.WriteFile(rotatedPath, testCertPEM(t), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(rotatedPath, path); err != nil {
+		// --- End Kagent ---
 		t.Fatal(err)
 	}
 	after, err := cfg.GetConfigForClient(nil)

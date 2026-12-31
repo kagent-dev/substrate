@@ -49,6 +49,7 @@ func TestAteletServerTLSConfigReloadsCACertsWithoutRestart(t *testing.T) {
 		t.Fatalf("GetConfigForClient() first call error = %v", err)
 	}
 
+	// --- Start Kagent ---
 	// Replace the file like a projected-volume rotation, even when writes
 	// share a filesystem timestamp.
 	rotatedPath := path + ".rotated"
@@ -57,6 +58,7 @@ func TestAteletServerTLSConfigReloadsCACertsWithoutRestart(t *testing.T) {
 	}
 	if err := os.Rename(rotatedPath, path); err != nil {
 		t.Fatalf("Rename() error = %v", err)
+		// --- End Kagent ---
 	}
 
 	after, err := cfg.GetConfigForClient(nil)

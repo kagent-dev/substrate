@@ -17,8 +17,10 @@ package steps
 import (
 	"bytes"
 	"context"
+	// --- Start Kagent ---
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	// --- End Kagent ---
 	"crypto/tls"
 	"crypto/x509"
 	"maps"
@@ -122,9 +124,11 @@ func TestNewCAPoolSecretData(t *testing.T) {
 		keyType localca.KeyType
 		wantAlg x509.PublicKeyAlgorithm
 	}{
+		// --- Start Kagent ---
 		{"pod certificates", poolKeyID, localca.KeyTypeECDSAP384, x509.ECDSA},
 		{"actor identity", poolKeyID, localca.KeyTypeECDSAP384, x509.ECDSA},
 		{"egress mitm", poolKeyID, localca.KeyTypeECDSAP384, x509.ECDSA},
+		// --- End Kagent ---
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data, err := newCAPoolSecretData(tc.id, tc.keyType)
@@ -176,14 +180,17 @@ func TestNewCAPoolSecretData(t *testing.T) {
 	}
 }
 
+// --- Start Kagent ---
 // Every CA pool ate-setup creates uses P-384. External relying parties trust
 // the actor identity root, and many accept ECDSA but not Ed25519.
 func TestCreateCAPoolSecretsUseP384(t *testing.T) {
 	ctx := t.Context()
 	e := &Env{Cfg: &config.Config{}, Kube: fakeKube(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: NamespacePodCert}})}
+	// --- End Kagent ---
 	if err := e.CreateActorIDCAPoolSecret(ctx); err != nil {
 		t.Fatalf("CreateActorIDCAPoolSecret() error = %v", err)
 	}
+	// --- Start Kagent ---
 	if err := e.CreateEgressMITMCAPoolSecret(ctx); err != nil {
 		t.Fatalf("CreateEgressMITMCAPoolSecret() error = %v", err)
 	}
@@ -214,11 +221,14 @@ func TestCreateCAPoolSecretsUseP384(t *testing.T) {
 				t.Errorf("root curve = %s, want P-384", pub.Curve.Params().Name)
 			}
 		})
+		// --- End Kagent ---
 	}
 }
 
 func TestNewJWTPoolSecretData(t *testing.T) {
+	// --- Start Kagent ---
 	for _, alg := range []string{"ES384", "ES256", "RS256"} {
+		// --- End Kagent ---
 		t.Run(alg, func(t *testing.T) {
 			data, err := newJWTPoolSecretData(alg)
 			if err != nil {

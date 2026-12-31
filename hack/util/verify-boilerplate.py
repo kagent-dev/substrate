@@ -36,11 +36,13 @@ ASLV2_HEADER = [
     "limitations under the License."
 ]
 
+# --- Start Kagent ---
 def match_copyright(line, filepath):
     match = re.search(r"Copyright\s+(\d{4})\s+The Agent Substrate Authors", line)
     # Merged migrations keep their original headers.
     if not match and filepath == "cmd/ateapi/internal/store/atepg/migrations/000001_initial.sql":
         match = re.search(r"Copyright\s+(\d{4})\s+Google LLC and The OpenFGA Authors", line)
+    # --- End Kagent ---
     if not match:
         return False
     year = int(match.group(1))
@@ -75,7 +77,9 @@ def verify_file(filepath):
     header_idx = 0
     for line in cleaned_lines:
         if not found_copyright:
+            # --- Start Kagent ---
             if match_copyright(line, filepath):
+            # --- End Kagent ---
                 found_copyright = True
             continue
 

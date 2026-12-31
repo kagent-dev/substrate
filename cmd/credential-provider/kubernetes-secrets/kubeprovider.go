@@ -30,7 +30,9 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/cache"
+	// --- Start Kagent ---
 	"k8s.io/apimachinery/pkg/util/validation"
+	// --- End Kagent ---
 	"k8s.io/client-go/kubernetes"
 
 	"google.golang.org/grpc/codes"
@@ -74,7 +76,9 @@ type SecretRef struct {
 	Key string
 }
 
+// --- Start Kagent ---
 // ParseURI parses an ate-secret:// URI of the k8s.io provider. It
+// --- End Kagent ---
 // rejects any other scheme or provider name.
 func ParseURI(raw string) (SecretRef, error) {
 	if len(raw) > maxURILength {
@@ -125,11 +129,13 @@ func ParseURI(raw string) (SecretRef, error) {
 	if len(tail) != 3 {
 		return SecretRef{}, fmt.Errorf("credential URI %q: want %s/<namespace>/<secret>/<key>, got %d trailing segments", raw, LocalLocator, len(tail))
 	}
+	// --- Start Kagent ---
 	ref := SecretRef{Namespace: tail[0], Name: tail[1], Key: tail[2]}
 	if len(validation.IsDNS1123Label(ref.Namespace)) != 0 || len(validation.IsDNS1123Subdomain(ref.Name)) != 0 || len(validation.IsConfigMapKey(ref.Key)) != 0 {
 		return SecretRef{}, fmt.Errorf("credential URI contains an invalid namespace, secret name, or key")
 	}
 	return ref, nil
+	// --- End Kagent ---
 }
 
 // Server implements credprovider.CredentialProviderServer over the Kubernetes
@@ -139,6 +145,10 @@ type Server struct {
 
 	client kubernetes.Interface
 	// nsAuth restricts which namespaces an atespace may resolve secrets from.
+	// --- Start Kagent ---
+	// Kagent requires an authorizer: nil denies every request instead of
+	// disabling authorization.
+	// --- End Kagent ---
 	nsAuth *NamespaceAuthorizer
 
 	// ttl is how long a Secret read is reused. 0 disables caching.
@@ -155,16 +165,23 @@ type cachedSecret struct {
 	data   map[string][]byte
 }
 
+// --- Start Kagent ---
 // NewServer builds a Kubernetes credential provider with a default-deny policy.
+// --- End Kagent ---
 // Each Secret read is reused for ttl; 0 reads on every call.
 func NewServer(client kubernetes.Interface, nsAuth *NamespaceAuthorizer, ttl time.Duration) *Server {
 	return &Server{client: client, nsAuth: nsAuth, ttl: ttl, secrets: cache.NewExpiring()}
 }
 
+// --- Start Kagent ---
 // Grants exposes the enforced atespace→namespace policy for /statusz.
+// --- End Kagent ---
 func (s *Server) Grants() map[string][]string { return s.nsAuth.Grants() }
 
 // GrantDetails exposes each grant and its secretSelector labels for /statusz.
+// --- Start Kagent ---
+// Kagent drops "Nil when authorization is disabled": it cannot be disabled.
+// --- End Kagent ---
 func (s *Server) GrantDetails() map[string][]NamespaceGrant { return s.nsAuth.GrantDetails() }
 
 // PolicyError reports why the policy file failed to load while an older
@@ -193,6 +210,10 @@ func (s *Server) FetchSecret(ctx context.Context, req *credprovider.FetchSecretR
 	secret, err := s.getSecret(ctx, ref.Namespace, ref.Name)
 	if err != nil {
 		if k8serrors.IsNotFound(err) {
+			// --- Start Kagent ---
+			// Kagent drops upstream's NotFound reply for a nil authorizer, which
+			// cannot happen here.
+			// --- End Kagent ---
 			// Authorization is enforced, so a missing Secret must look the
 			// same as one that fails the label check below: otherwise a
 			// caller could walk a list of names and learn what exists here.
@@ -201,13 +222,17 @@ func (s *Server) FetchSecret(ctx context.Context, req *credprovider.FetchSecretR
 		if k8serrors.IsForbidden(err) {
 			return nil, status.Errorf(codes.PermissionDenied, "not permitted to read secret %s/%s", ref.Namespace, ref.Name)
 		}
+		// --- Start Kagent ---
 		return nil, status.Error(codes.Unavailable, "could not read secret from Kubernetes")
+		// --- End Kagent ---
 	}
 
 	// Step 3: the Secret is in hand, so a grant narrowed by label can finally
 	// be settled. This refusal and the NotFound above give the same code and
 	// message, so a caller learns nothing from the difference.
+	// --- Start Kagent ---
 	if !s.nsAuth.AllowedSecret(atespace, ref.Namespace, secret.labels) {
+		// --- End Kagent ---
 		slog.WarnContext(ctx, "credential request denied: secret does not match the grant",
 			slog.String("atespace", atespace),
 			slog.String("namespace", ref.Namespace),
@@ -268,9 +293,11 @@ func (s *Server) cached(key string) (cachedSecret, bool) {
 	return secret, ok
 }
 
+// --- Start Kagent ---
 // authorize checks the actor identity and its namespace grant before reading
 // from Kubernetes. FetchSecret then checks the Secret against any label selector.
 func (s *Server) authorize(ctx context.Context, actorSpiffeID, namespace string) (string, error) {
+	// --- End Kagent ---
 	actor, err := resources.ActorRefFromActorSPIFFEID(actorSpiffeID)
 	if err != nil {
 		slog.WarnContext(ctx, "credential request denied: unusable actor identity", slog.Any("err", err))

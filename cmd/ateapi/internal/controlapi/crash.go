@@ -138,7 +138,9 @@ func crashActor(ctx context.Context, st crashActorStore, actorRef resources.Acto
 
 	// The worker is released in the same write, so a failure leaves both the
 	// actor and its assignment for the caller's retry.
+	// --- Start Kagent ---
 	if _, _, err := st.UpdateActorAndRelease(ctx, actorRef, store.PreconditionFrom(actor), func(toUpdate *ateapi.Actor) error {
+		// --- End Kagent ---
 		toUpdate.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 		if !wasAlreadyCrashed {
 			toUpdate.Status.Crash = newActorCrash(opName, message)
@@ -192,5 +194,7 @@ func logActorCrashed(ctx context.Context, actor *ateapi.Actor, opName string) {
 // an actor.
 type crashActorStore interface {
 	GetActor(ctx context.Context, actorRef resources.ActorRef) (*ateapi.Actor, error)
+	// --- Start Kagent ---
 	UpdateActorAndRelease(ctx context.Context, actorRef resources.ActorRef, precondition store.Precondition, mutate func(toUpdate *ateapi.Actor) error) (*ateapi.Actor, *ateapi.Worker, error)
+	// --- End Kagent ---
 }

@@ -20,7 +20,9 @@
 package credbundle
 
 import (
+	// --- Start Kagent ---
 	"crypto"
+	// --- End Kagent ---
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -177,7 +179,9 @@ func Parse(bundlePath string) (*tls.Certificate, error) {
 	}
 
 	var leafKeyBytes []byte
+	// --- Start Kagent ---
 	var leafKeyBlockType string
+	// --- End Kagent ---
 	var chainBytes [][]byte
 
 	for {
@@ -190,9 +194,11 @@ func Parse(bundlePath string) (*tls.Certificate, error) {
 		switch block.Type {
 		case "CERTIFICATE":
 			chainBytes = append(chainBytes, block.Bytes)
+		// --- Start Kagent ---
 		case "PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY":
 			leafKeyBytes = block.Bytes
 			leafKeyBlockType = block.Type
+			// --- End Kagent ---
 		default:
 			return nil, fmt.Errorf("unknown PEM block type %q", block.Type)
 		}
@@ -206,7 +212,9 @@ func Parse(bundlePath string) (*tls.Certificate, error) {
 		return nil, fmt.Errorf("no CERTIFICATE blocks found")
 	}
 
+	// --- Start Kagent ---
 	leafKey, err := parsePrivateKey(leafKeyBlockType, leafKeyBytes)
+	// --- End Kagent ---
 	if err != nil {
 		return nil, fmt.Errorf("while parsing private key: %w", err)
 	}
@@ -232,6 +240,7 @@ func ParsePool(path string) (*x509.CertPool, error) {
 		return nil, err
 	}
 	return pool, nil
+	// --- Start Kagent ---
 }
 
 func parsePrivateKey(blockType string, keyBytes []byte) (crypto.PrivateKey, error) {
@@ -245,6 +254,7 @@ func parsePrivateKey(blockType string, keyBytes []byte) (crypto.PrivateKey, erro
 	default:
 		return nil, fmt.Errorf("unsupported private key block type %q", blockType)
 	}
+	// --- End Kagent ---
 }
 
 // appendPool adds the certificates in the PEM trust-bundle file at path to

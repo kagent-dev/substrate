@@ -1,0 +1,81 @@
+# Copyright 2026 The Agent Substrate Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Checks upstream sync pull requests: those labeled upstream-sync, the label
+# the sync-upstream skill adds and the engineering dashboard reads, and those
+# that move hack/fork/upstream-base. forkmarkers, built from the fork commit the
+# sync starts from so that the sync cannot change the checker that judges it,
+# checks that every fork block survived. Other pull requests pass without
+# checking. Label changes rerun it, which is why it is not part of pr-workflow.
+name: fork-sync
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  fork-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - name: Checkout
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      with:
+        # The pull request itself, not its merge with the base branch.
+        ref: ${{ github.event.pull_request.head.sha }}
+        fetch-depth: 0
+    - name: Detect an upstream sync
+      id: detect
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'upstream-sync') }}
+      run: |
+        base=$(git merge-base "$BASE_SHA" HEAD)
+        if ! git cat-file -e "$base:hack/fork/upstream-base" 2>/dev/null; then
+          if [ "$LABELED" = true ]; then
+            echo "::notice::The base branch has no hack/fork/upstream-base to check this sync against."
+          else
+            echo "Not an upstream sync."
+          fi
+          exit 0
+        fi
+        if ! git diff --quiet "$base" HEAD -- hack/fork/upstream-base; then
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+        elif [ "$LABELED" = true ]; then
+          echo "::error file=hack/fork/upstream-base::Labeled upstream-sync, but hack/fork/upstream-base is unchanged. Set it to the upstream commit this sync merges, or remove the label if this is not a sync."
+          exit 1
+        else
+          echo "Not an upstream sync: not labeled upstream-sync and hack/fork/upstream-base is unchanged."
+        fi
+    - name: Setup Go
+      if: steps.detect.outputs.base != ''
+      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      with:
+        go-version-file: 'go.mod'
+        cache: false
+    - name: Check upstream sync
+      if: steps.detect.outputs.base != ''
+      env:
+        BASE: ${{ steps.detect.outputs.base }}
+      run: |
+        git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
+        go -C "$RUNNER_TEMP/base" build -o "$RUNNER_TEMP/forkmarkers" ./internal/forkmarkers/cmd/forkmarkers
+        status=0
+        "$RUNNER_TEMP/forkmarkers" sync -base "$BASE" > "$RUNNER_TEMP/sync.txt" 2>&1 || status=$?
+        cat "$RUNNER_TEMP/sync.txt"
+        { echo '### Upstream sync check'; echo '```'; cat "$RUNNER_TEMP/sync.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        exit "$status"

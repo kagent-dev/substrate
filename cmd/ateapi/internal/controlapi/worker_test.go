@@ -851,7 +851,9 @@ func TestServiceImplAssignmentWrites_ValidateActor(t *testing.T) {
 			name:  "release",
 			bound: true,
 			write: func(ctx context.Context, impl *ServiceImpl, actor *ateapi.Actor) error {
+				// --- Start Kagent ---
 				_, _, err := impl.UpdateActorAndRelease(ctx, resources.ActorRefFromActor(actor), store.PreconditionFrom(actor), func(a *ateapi.Actor) error {
+					// --- End Kagent ---
 					a.Status.State = ateapi.ActorState_ACTOR_STATE_CRASHED
 					a.Status.WorkerAssignment = invalid
 					return nil

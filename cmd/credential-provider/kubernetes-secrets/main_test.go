@@ -31,6 +31,7 @@ import (
 	"testing"
 	"time"
 
+	// --- Start Kagent ---
 	"go.ate.dev/substrate/api/credprovider/v1"
 	"go.ate.dev/substrate/internal/installdefaults"
 	"go.ate.dev/substrate/internal/localca"
@@ -39,6 +40,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	// --- End Kagent ---
 )
 
 func certWithURIs(t *testing.T, uris ...string) *x509.Certificate {
@@ -300,6 +302,7 @@ func writeFileWithMtime(t *testing.T, path string, data []byte, mtime time.Time)
 	if err := os.Chtimes(path, mtime, mtime); err != nil {
 		t.Fatalf("chtimes %s: %v", path, err)
 	}
+	// --- Start Kagent ---
 }
 
 func TestProviderMTLS(t *testing.T) {
@@ -413,4 +416,5 @@ func issueCertificate(t *testing.T, ca *localca.CA, uri string) tls.Certificate 
 		t.Fatal(err)
 	}
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+	// --- End Kagent ---
 }
